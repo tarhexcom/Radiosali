@@ -1,0 +1,6 @@
+{
+  "name": "رادیو صالح‌بازار | Radiosali",
+  "description": "اپلیکیشن رسمی رادیو آنلاین صالح‌بازار (رادیوسالی) — پخش زنده کانال‌های رادیویی، موسیقی، پلی‌لیست‌های برگزیده، پادکست و کتاب صوتی.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
