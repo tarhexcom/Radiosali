@@ -1,0 +1,92 @@
+name: Build signed Radiosali Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install dependencies
+        run: npm install
+      - name: Build web application
+        run: npm run build
+      - name: Add Android platform
+        run: npx cap add android
+      - name: Sync Capacitor
+        run: npx cap sync android
+      - name: Generate per-build signing key
+        working-directory: android
+        shell: bash
+        run: |
+          STORE_PASS="$(openssl rand -hex 24)"
+          KEY_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -v -keystore radiosali-release.jks -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias radiosali -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Radiosali, OU=Mobile, O=Saleh Bazar, L=Tehran, C=IR"
+          {
+            echo "RADIOSALI_STORE_PASSWORD=$STORE_PASS"
+            echo "RADIOSALI_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+          printf "Keystore: radiosali-release.jks\nAlias: radiosali\nStore password: %s\nKey password: %s\n" "$STORE_PASS" "$KEY_PASS" > signing-credentials.txt
+      - name: Configure release signing
+        working-directory: android
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle")
+          s = p.read_text()
+          s = s.replace("android {", """android {
+              signingConfigs {
+                  release {
+                      storeFile file("../radiosali-release.jks")
+                      storePassword System.getenv("RADIOSALI_STORE_PASSWORD")
+                      keyAlias "radiosali"
+                      keyPassword System.getenv("RADIOSALI_KEY_PASSWORD")
+                  }
+              }""", 1)
+          s = s.replace("buildTypes {", """buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }""", 1)
+          p.write_text(s)
+          PY
+      - name: Build signed release APK
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleRelease
+      - name: Verify APK signature
+        working-directory: android
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose "$APK"
+      - name: Upload signed APK and signing backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: radiosali-android-release
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/radiosali-release.jks
+            android/signing-credentials.txt
+          retention-days: 30
