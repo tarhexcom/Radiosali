@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Loader2, Mic, Search, X } from 'lucide-react';
-import { Artwork } from '../components/Artwork';
+import { MEDIA_GRID_CLASS, MediaCard } from '../components/MediaCard';
 import { fetchAllAudiobooks, fetchAllPodcasts } from '../services/radioApi';
 import type { DetailView, RadioAudiobook, RadioPodcast } from '../types/radio';
 import { formatPersianCount } from '../utils/lyrics';
@@ -171,34 +171,25 @@ export const SpokenView: React.FC<SpokenViewProps> = ({
             پادکستی با این عبارت پیدا نشد.
           </p>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+          <div className={MEDIA_GRID_CLASS}>
             {filteredPodcasts.map((pod) => (
-              <button
+              <MediaCard
                 key={pod.id}
-                type="button"
-                onClick={() =>
-                  onOpenDetail({ type: 'podcast', slug: pod.slug, title: pod.title })
-                }
-                className="group text-right rounded-2xl p-3 rs-card hover:border-[#8171D9]/50 transition-all cursor-pointer"
-              >
-                <Artwork
-                  src={pod.cover_url || pod.image}
-                  alt={pod.title}
-                  className="w-full aspect-square mb-3"
-                  rounded="rounded-xl"
-                />
-                <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                  {pod.title}
-                </p>
-                <p className="text-xs text-[#9297A3] mt-1 truncate">
-                  {[
+                image={pod.cover_url || pod.image}
+                title={pod.title}
+                subtitle={
+                  [
                     pod.author_name,
                     pod.episode_count ? `${formatPersianCount(pod.episode_count)} اپیزود` : null,
                   ]
                     .filter(Boolean)
-                    .join(' · ') || 'پادکست فارسی'}
-                </p>
-              </button>
+                    .join(' · ') || 'پادکست فارسی'
+                }
+                accent="purple"
+                onClick={() =>
+                  onOpenDetail({ type: 'podcast', slug: pod.slug, title: pod.title })
+                }
+              />
             ))}
           </div>
         )
@@ -207,34 +198,25 @@ export const SpokenView: React.FC<SpokenViewProps> = ({
           کتاب صوتی‌ای با این عبارت پیدا نشد.
         </p>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+        <div className={MEDIA_GRID_CLASS}>
           {filteredAudiobooks.map((book) => (
-            <button
+            <MediaCard
               key={book.id}
-              type="button"
-              onClick={() =>
-                onOpenDetail({ type: 'audiobook', slug: book.slug, title: book.title })
-              }
-              className="group text-right rounded-2xl p-3 rs-card hover:border-[#39C9AD]/50 transition-all cursor-pointer"
-            >
-              <Artwork
-                src={book.cover_url || book.image}
-                alt={book.title}
-                className="w-full aspect-square mb-3"
-                rounded="rounded-xl"
-              />
-              <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                {book.title}
-              </p>
-              <p className="text-xs text-[#9297A3] mt-1 truncate">
-                {[
+              image={book.cover_url || book.image}
+              title={book.title}
+              subtitle={
+                [
                   book.author_name,
                   book.chapter_count ? `${formatPersianCount(book.chapter_count)} فصل` : null,
                 ]
                   .filter(Boolean)
-                  .join(' · ') || 'کتاب صوتی'}
-              </p>
-            </button>
+                  .join(' · ') || 'کتاب صوتی'
+              }
+              accent="purple"
+              onClick={() =>
+                onOpenDetail({ type: 'audiobook', slug: book.slug, title: book.title })
+              }
+            />
           ))}
         </div>
       )}

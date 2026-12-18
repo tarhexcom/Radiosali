@@ -1,6 +1,8 @@
 package com.radiosali.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,9 +28,13 @@ import com.radiosali.app.domain.model.*
 import com.radiosali.app.domain.util.LyricsParser
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.ui.components.ArtworkImage
+import com.radiosali.app.ui.components.CardMetrics
 import com.radiosali.app.ui.components.ChannelBannerCard
+import com.radiosali.app.ui.components.MediaSquareCard
+import com.radiosali.app.ui.components.RsCard
 import com.radiosali.app.ui.components.TrackRow
 import com.radiosali.app.ui.theme.RadiosaliColors
+import com.radiosali.app.ui.theme.radiosali
 import com.radiosali.app.ui.viewmodel.CatalogUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,6 +59,7 @@ fun ExploreScreen(
     onOpenArtist: (String, String?) -> Unit,
     onOpenDetail: (DetailRoute) -> Unit
 ) {
+    val palette = MaterialTheme.radiosali
     var section by remember(initialSection) { mutableStateOf(initialSection) }
     var searchQuery by remember(initialQuery) { mutableStateOf(initialQuery) }
     var searchResults by remember { mutableStateOf<SearchResults?>(null) }
@@ -87,7 +94,9 @@ fun ExploreScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -108,12 +117,21 @@ fun ExploreScreen(
                     ExploreSection.TRACKS to "موزیک‌ها"
                 )
                 items(tabs) { (tab, label) ->
+                    val isSelected = section == tab
                     FilterChip(
-                        selected = section == tab,
+                        selected = isSelected,
                         onClick = { section = tab },
                         label = { Text(label, fontWeight = FontWeight.Bold, fontSize = 12.sp) },
                         shape = CircleShape,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = palette.cardBorder,
+                            selectedBorderColor = Color.Transparent
+                        ),
                         colors = FilterChipDefaults.filterChipColors(
+                            containerColor = palette.inputBg,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             selectedContainerColor = RadiosaliColors.MintPrimary,
                             selectedLabelColor = Color.White
                         )
@@ -127,16 +145,17 @@ fun ExploreScreen(
                 items(catalog.genres.chunked(2)) { pair ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         pair.forEachIndexed { idx, genre ->
-                            val bgColor = if (idx % 2 == 0) RadiosaliColors.MintPrimary else RadiosaliColors.PurpleAccent
-                            Surface(
+                            val isMint = idx % 2 == 0
+                            val bgColor = if (isMint) RadiosaliColors.MintPrimary else RadiosaliColors.PurpleAccent
+                            RsCard(
                                 shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onOpenDetail(DetailRoute.Genre(genre.slug, genre.name)) }
+                                onClick = { onOpenDetail(DetailRoute.Genre(genre.slug, genre.name)) },
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(18.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -149,8 +168,19 @@ fun ExploreScreen(
                                     ) {
                                         Icon(Icons.Rounded.MusicNote, null, tint = Color.White)
                                     }
-                                    Text(genre.name, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${LyricsParser.formatPersianCount(genre.tracksCount)} قطعه", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        genre.name,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${LyricsParser.formatPersianCount(genre.tracksCount)} قطعه",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -164,10 +194,39 @@ fun ExploreScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("جستجوی خواننده، پادکست یا کتاب صوتی", fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        placeholder = {
+                            Text(
+                                "جستجوی خواننده، پادکست یا کتاب صوتی",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "پاک کردن",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
                         singleLine = true,
                         shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = palette.cardBg,
+                            unfocusedContainerColor = palette.inputBg,
+                            focusedBorderColor = RadiosaliColors.MintPrimary,
+                            unfocusedBorderColor = palette.cardBorder,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            cursorColor = RadiosaliColors.MintPrimary
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -181,7 +240,14 @@ fun ExploreScreen(
                     val res = searchResults!!
                     // Priority 1: Artists FIRST
                     if (res.artists.isNotEmpty()) {
-                        item { Text("خوانندگان مرتبط", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+                        item {
+                            Text(
+                                "خوانندگان مرتبط",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(res.artists, key = { it.id }) { artist ->
@@ -191,9 +257,23 @@ fun ExploreScreen(
                                             .width(86.dp)
                                             .clickable { onOpenDetail(DetailRoute.Artist(artist.slug, artist.name)) }
                                     ) {
-                                        ArtworkImage(artist.imageUrl, artist.name, Modifier.size(80.dp), CircleShape)
+                                        ArtworkImage(
+                                            artist.imageUrl,
+                                            artist.name,
+                                            Modifier
+                                                .size(80.dp)
+                                                .border(1.dp, palette.cardBorder, CircleShape),
+                                            CircleShape
+                                        )
                                         Spacer(Modifier.height(6.dp))
-                                        Text(artist.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            artist.name,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -202,7 +282,14 @@ fun ExploreScreen(
                     // Priority 2: Tracks
                     if (res.tracks.isNotEmpty()) {
                         val playables = res.tracks.map { it.toPlayable() }
-                        item { Text("موزیک‌های مرتبط", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+                        item {
+                            Text(
+                                "موزیک‌های مرتبط",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         items(playables, key = { it.uid }) { item ->
                             TrackRow(
                                 item = item,
@@ -221,36 +308,124 @@ fun ExploreScreen(
                     }
                     // Priority 3: Podcasts & Audiobooks
                     if (res.podcasts.isNotEmpty()) {
-                        item { Text("پادکست‌ها", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
-                        items(res.podcasts, key = { "sp-${it.id}" }) { pod ->
-                            ListItem(
-                                headlineContent = { Text(pod.title, fontWeight = FontWeight.Bold) },
-                                leadingContent = { ArtworkImage(pod.coverUrl ?: pod.image, pod.title, Modifier.size(48.dp)) },
-                                modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { onOpenDetail(DetailRoute.Podcast(pod.slug, pod.title)) }
+                        item {
+                            Text(
+                                "پادکست‌ها",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                        items(res.podcasts, key = { "sp-${it.id}" }) { pod ->
+                            RsCard(
+                                shape = RoundedCornerShape(16.dp),
+                                elevation = 2.dp,
+                                onClick = { onOpenDetail(DetailRoute.Podcast(pod.slug, pod.title)) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    ArtworkImage(pod.coverUrl ?: pod.image, pod.title, Modifier.size(48.dp), RoundedCornerShape(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            pod.title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            pod.authorName ?: "پادکست",
+                                            fontSize = 11.sp,
+                                            color = palette.purpleText,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Icon(Icons.Rounded.ChevronLeft, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                     }
                     if (res.audiobooks.isNotEmpty()) {
-                        item { Text("کتاب‌های صوتی", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
-                        items(res.audiobooks, key = { "sb-${it.id}" }) { book ->
-                            ListItem(
-                                headlineContent = { Text(book.title, fontWeight = FontWeight.Bold) },
-                                leadingContent = { ArtworkImage(book.coverUrl ?: book.image, book.title, Modifier.size(48.dp)) },
-                                modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { onOpenDetail(DetailRoute.Audiobook(book.slug, book.title)) }
+                        item {
+                            Text(
+                                "کتاب‌های صوتی",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                        items(res.audiobooks, key = { "sb-${it.id}" }) { book ->
+                            RsCard(
+                                shape = RoundedCornerShape(16.dp),
+                                elevation = 2.dp,
+                                onClick = { onOpenDetail(DetailRoute.Audiobook(book.slug, book.title)) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    ArtworkImage(book.coverUrl ?: book.image, book.title, Modifier.size(48.dp), RoundedCornerShape(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            book.title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            book.authorName ?: "کتاب صوتی",
+                                            fontSize = 11.sp,
+                                            color = palette.mintText,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Icon(Icons.Rounded.ChevronLeft, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                     }
                 } else if (searchHistory.isNotEmpty()) {
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("جستجوهای اخیر", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            TextButton(onClick = onClearSearchHistory) { Text("پاک کردن", fontSize = 12.sp) }
+                            Text(
+                                "جستجوهای اخیر",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(onClick = onClearSearchHistory) {
+                                Text("پاک کردن", fontSize = 12.sp, color = palette.mintText, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                     item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(searchHistory) { term ->
-                                AssistChip(onClick = { searchQuery = term }, label = { Text(term) })
+                                AssistChip(
+                                    onClick = { searchQuery = term },
+                                    label = { Text(term, fontSize = 12.sp) },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, palette.cardBorder),
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = palette.inputBg,
+                                        labelColor = MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
                             }
                         }
                     }
@@ -263,17 +438,49 @@ fun ExploreScreen(
                         OutlinedTextField(
                             value = playlistQuery,
                             onValueChange = { playlistQuery = it },
-                            placeholder = { Text("جستجو در پلی‌لیست‌ها", fontSize = 13.sp) },
+                            placeholder = {
+                                Text(
+                                    "جستجو در پلی‌لیست‌ها",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            },
                             singleLine = true,
                             shape = CircleShape,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = palette.cardBg,
+                                unfocusedContainerColor = palette.inputBg,
+                                focusedBorderColor = RadiosaliColors.MintPrimary,
+                                unfocusedBorderColor = palette.cardBorder,
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                cursorColor = RadiosaliColors.MintPrimary
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("all" to "همه", "parents" to "مادر", "children" to "زیرمجموعه‌ها").forEach { (key, label) ->
+                                val isSelected = playlistFilter == key
                                 FilterChip(
-                                    selected = playlistFilter == key,
+                                    selected = isSelected,
                                     onClick = { playlistFilter = key },
-                                    label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                    label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                    shape = CircleShape,
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = palette.cardBorder,
+                                        selectedBorderColor = Color.Transparent
+                                    ),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = palette.inputBg,
+                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        selectedContainerColor = RadiosaliColors.MintPrimary,
+                                        selectedLabelColor = Color.White
+                                    )
                                 )
                             }
                         }
@@ -289,7 +496,7 @@ fun ExploreScreen(
                     okHier && okQ
                 }
                 items(filtered.chunked(2)) { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                         pair.forEach { pl ->
                             ChannelBannerCard(
                                 channel = pl,
@@ -304,21 +511,16 @@ fun ExploreScreen(
 
             ExploreSection.ALBUMS -> {
                 items(catalog.albums.chunked(2)) { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                         pair.forEach { alb ->
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .clickable { onOpenDetail(DetailRoute.Album(alb.slug, alb.title)) }
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                ArtworkImage(alb.imageUrl, alb.title, Modifier.fillMaxWidth().aspectRatio(1f))
-                                Text(alb.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(alb.artists?.firstOrNull()?.name ?: "آلبوم", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                            }
+                            MediaSquareCard(
+                                imageUrl = alb.imageUrl,
+                                title = alb.title,
+                                subtitle = alb.artists?.firstOrNull()?.name ?: "آلبوم",
+                                showPlayButton = true,
+                                onClick = { onOpenDetail(DetailRoute.Album(alb.slug, alb.title)) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
@@ -327,20 +529,39 @@ fun ExploreScreen(
 
             ExploreSection.ARTISTS -> {
                 items(artistsList.chunked(3)) { rowItems ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                         rowItems.forEach { art ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .clickable { onOpenDetail(DetailRoute.Artist(art.slug, art.name)) }
-                                    .padding(10.dp)
+                            RsCard(
+                                shape = RoundedCornerShape(16.dp),
+                                elevation = 2.dp,
+                                onClick = { onOpenDetail(DetailRoute.Artist(art.slug, art.name)) },
+                                modifier = Modifier.weight(1f)
                             ) {
-                                ArtworkImage(art.imageUrl, art.name, Modifier.fillMaxWidth().aspectRatio(1f), CircleShape)
-                                Spacer(Modifier.height(6.dp))
-                                Text(art.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp)
+                                ) {
+                                    ArtworkImage(
+                                        art.imageUrl,
+                                        art.name,
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .border(1.dp, palette.cardBorder, CircleShape),
+                                        CircleShape
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        art.name,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                         repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
@@ -369,9 +590,18 @@ fun ExploreScreen(
                                 }
                             },
                             shape = CircleShape,
-                            modifier = Modifier.fillMaxWidth()
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RadiosaliColors.MintPrimary,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
                         ) {
-                            Text(if (artistsLoading) "در حال بارگذاری..." else "بارگذاری هنرمندان بیشتر")
+                            Text(
+                                if (artistsLoading) "در حال بارگذاری..." else "بارگذاری هنرمندان بیشتر",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }

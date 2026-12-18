@@ -1,13 +1,16 @@
 package com.radiosali.app
 
 import android.Manifest
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -37,6 +40,21 @@ class MainActivity : ComponentActivity() {
             val isDark by viewModel.isDarkTheme.collectAsStateWithLifecycle()
             val language by viewModel.language.collectAsStateWithLifecycle()
             val layoutDirection = if (language == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr
+
+            LaunchedEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                )
+            }
 
             CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
                 RadiosaliTheme(darkTheme = isDark) {

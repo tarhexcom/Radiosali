@@ -24,6 +24,7 @@ import com.radiosali.app.domain.model.AppTab
 import com.radiosali.app.domain.model.PlayableKind
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.ui.theme.RadiosaliColors
+import com.radiosali.app.ui.theme.radiosali
 
 @Composable
 fun PersistentMiniPlayer(
@@ -43,20 +44,22 @@ fun PersistentMiniPlayer(
         (state.currentTimeSeconds / state.durationSeconds).toFloat().coerceIn(0f, 1f)
     } else 0f
 
+    val palette = MaterialTheme.radiosali
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .shadow(
-                elevation = 10.dp,
+                elevation = if (palette.isDark) 14.dp else 10.dp,
                 shape = RoundedCornerShape(16.dp),
-                ambientColor = Color(0xFF22242B).copy(alpha = 0.12f),
-                spotColor = Color(0xFF22242B).copy(alpha = 0.12f)
+                ambientColor = palette.cardShadow,
+                spotColor = palette.cardShadow
             )
             .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+            .border(1.dp, palette.cardBorder, RoundedCornerShape(16.dp))
             .clickable { onOpenSheet() },
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        color = palette.miniPlayerBg.copy(alpha = 0.97f),
         shadowElevation = 0.dp
     ) {
         Column {
@@ -93,7 +96,7 @@ fun PersistentMiniPlayer(
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = if (isAd) RadiosaliColors.PurpleAccent else MaterialTheme.colorScheme.onSurface
+                            color = if (isAd) palette.purpleText else MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Text(
@@ -143,7 +146,12 @@ fun PersistentMiniPlayer(
 
                 if (!isLive && !state.isAdLocked && !isAd) {
                     IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "قطعه بعدی", modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Rounded.SkipNext,
+                            contentDescription = "قطعه بعدی",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
@@ -171,27 +179,29 @@ fun FloatingBottomNav(
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = MaterialTheme.radiosali
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .shadow(
-                elevation = 10.dp,
+                elevation = if (palette.isDark) 14.dp else 10.dp,
                 shape = RoundedCornerShape(16.dp),
-                ambientColor = Color(0xFF22242B).copy(alpha = 0.12f),
-                spotColor = Color(0xFF22242B).copy(alpha = 0.12f)
+                ambientColor = palette.cardShadow,
+                spotColor = palette.cardShadow
             )
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
+            .border(1.dp, palette.cardBorder, RoundedCornerShape(16.dp)),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        color = palette.navBarBg.copy(alpha = 0.97f),
         shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 4.dp),
+                .height(58.dp)
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -203,7 +213,9 @@ fun FloatingBottomNav(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .padding(vertical = 4.dp, horizontal = 2.dp)
                         .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) palette.mintSoftBg else Color.Transparent)
                         .clickable { onSelect(entry.tab) }
                 ) {
                     Icon(
@@ -217,7 +229,7 @@ fun FloatingBottomNav(
                         text = entry.label,
                         fontSize = 10.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (active) palette.mintText else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }

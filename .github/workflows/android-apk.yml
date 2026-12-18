@@ -1,11 +1,8 @@
-name: Build signed Radiosali Native Android APK
+name: Build signed Radiosali Android APK
 
 on:
   push:
     branches: [main]
-    paths:
-      - "android/**"
-      - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
 permissions:
@@ -18,109 +15,121 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Set up Java 17
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-
-      - name: Configure Android SDK
-        shell: bash
+          java-version: '21'
+      - name: Set up Android SDK
         run: |
           echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
           echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
-          echo "/usr/local/lib/android/sdk/build-tools/35.0.0" >> "$GITHUB_PATH"
           SDKMANAGER="$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | sort -V | tail -1)"
-          test -x "$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Set up Gradle 8.10.2
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.10.2"
-
-      - name: Validate native Android project
+      - name: Install dependencies
+        run: npm install
+      - name: Build web application
+        run: npm run build
+      - name: Add Android platform
+        run: npx cap add android
+      - name: Sync Capacitor
+        run: npx cap sync android
+      - name: Generate Android launcher icons from new Radiosali logo
         run: |
-          test -f android/settings.gradle.kts
-          test -f android/build.gradle.kts
-          test -f android/app/build.gradle.kts
-          test -f android/gradle/libs.versions.toml
-          test -d android/app/src/main/java/com/radiosali/app
-          grep -q 'applicationId = "com.radiosali.app"' android/app/build.gradle.kts
-
-      - name: Restore persistent signing key
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
+          declare -A icon_sizes=( [mdpi]=48 [hdpi]=72 [xhdpi]=96 [xxhdpi]=144 [xxxhdpi]=192 )
+          declare -A fg_sizes=( [mdpi]=108 [hdpi]=162 [xhdpi]=216 [xxhdpi]=324 [xxxhdpi]=432 )
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            folder="android/app/src/main/res/mipmap-$density"
+            mkdir -p "$folder"
+            ipx="${icon_sizes[$density]}"
+            fpx="${fg_sizes[$density]}"
+            inner=$(( ipx * 74 / 100 ))
+            rinner=$(( ipx * 68 / 100 ))
+            finner=$(( fpx * 56 / 100 ))
+            rad=$(( ipx * 22 / 100 ))
+            mid=$(( (ipx - 1) / 2 ))
+            convert -size "${ipx}x${ipx}" xc:none -fill "#FFFFFF" -draw "roundrectangle 0,0 $((ipx-1)),$((ipx-1)) ${rad},${rad}" \( public/radiosali-logo.png -trim +repage -resize "${inner}x${inner}" \) -gravity center -composite "$folder/ic_launcher.png"
+            convert -size "${ipx}x${ipx}" xc:none -fill "#FFFFFF" -draw "circle ${mid},${mid} ${mid},0" \( public/radiosali-logo.png -trim +repage -resize "${rinner}x${rinner}" \) -gravity center -composite "$folder/ic_launcher_round.png"
+            convert public/radiosali-logo.png -trim +repage -resize "${finner}x${finner}" -gravity center -background none -extent "${fpx}x${fpx}" "$folder/ic_launcher_foreground.png"
+          done
+          mkdir -p android/app/src/main/res/values
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FFFFFFFF</color>\n</resources>\n' > android/app/src/main/res/values/ic_launcher_background.xml
+      - name: Restore signing key from previous successful build
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
         run: |
           mkdir -p .signing-backup
-          PREVIOUS_RUN="$(gh run list --workflow .github/workflows/android-apk.yml --status completed --limit 20 --json databaseId --jq 'map(select(.databaseId != (env.GITHUB_RUN_ID | tonumber))) | .[0].databaseId // empty')"
+          PREVIOUS_RUN="$(gh run list --workflow .github/workflows/android-apk.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
           if [ -n "$PREVIOUS_RUN" ]; then
-            gh run download "$PREVIOUS_RUN" --name radiosali-android-release-signing --dir .signing-backup || true
+            gh run download "$PREVIOUS_RUN" --name radiosali-android-release --dir .signing-backup || true
           fi
-
-      - name: Load or generate release keystore
+      - name: Load or create persistent signing key
         working-directory: android
         shell: bash
         run: |
-          set +x
-          if [ -s ../.signing-backup/radiosali-release.jks ] && [ -s ../.signing-backup/signing-credentials.txt ]; then
+          if [ -f ../.signing-backup/radiosali-release.jks ] && [ -f ../.signing-backup/signing-credentials.txt ]; then
             cp ../.signing-backup/radiosali-release.jks ./radiosali-release.jks
             STORE_PASS="$(sed -n 's/^Store password: //p' ../.signing-backup/signing-credentials.txt)"
             KEY_PASS="$(sed -n 's/^Key password: //p' ../.signing-backup/signing-credentials.txt)"
-            echo "Restored existing Radiosali signing identity."
           else
-            STORE_PASS="$(openssl rand -hex 32)"
+            STORE_PASS="$(openssl rand -hex 24)"
             KEY_PASS="$STORE_PASS"
-            keytool -genkeypair -v -storetype JKS -keystore radiosali-release.jks \
-              -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias radiosali \
-              -keyalg RSA -keysize 3072 -validity 10000 \
-              -dname "CN=Radiosali, OU=Mobile, O=Saleh Bazar, L=Tehran, C=IR"
-            echo "Generated a new Radiosali release signing identity."
+            keytool -genkeypair -v -storetype JKS -keystore radiosali-release.jks -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias radiosali -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Radiosali, OU=Mobile, O=Saleh Bazar, L=Tehran, C=IR"
           fi
           keytool -list -keystore radiosali-release.jks -storepass "$STORE_PASS" -alias radiosali >/dev/null
-          echo "::add-mask::$STORE_PASS"
-          echo "::add-mask::$KEY_PASS"
           {
             echo "RADIOSALI_STORE_PASSWORD=$STORE_PASS"
             echo "RADIOSALI_KEY_PASSWORD=$KEY_PASS"
           } >> "$GITHUB_ENV"
-          printf "Keystore: radiosali-release.jks\nAlias: radiosali\nStore password: %s\nKey password: %s\n" \
-            "$STORE_PASS" "$KEY_PASS" > signing-credentials.txt
-
-      - name: Back up signing identity
-        if: always()
+          printf "Keystore: radiosali-release.jks\nAlias: radiosali\nStore password: %s\nKey password: %s\n" "$STORE_PASS" "$KEY_PASS" > signing-credentials.txt
+      - name: Configure release signing
+        working-directory: android
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle")
+          s = p.read_text()
+          s = s.replace("android {", """android {
+              signingConfigs {
+                  release {
+                      storeFile file("../radiosali-release.jks")
+                      storePassword System.getenv("RADIOSALI_STORE_PASSWORD")
+                      keyAlias "radiosali"
+                      keyPassword System.getenv("RADIOSALI_KEY_PASSWORD")
+                  }
+              }""", 1)
+          s = s.replace("buildTypes {", """buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }""", 1)
+          p.write_text(s)
+          PY
+      - name: Build signed release APK
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleRelease
+      - name: Verify APK signature
+        working-directory: android
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose "$APK"
+      - name: Upload signed APK and signing backup
         uses: actions/upload-artifact@v4
         with:
-          name: radiosali-android-release-signing
+          name: radiosali-android-release
           path: |
+            android/app/build/outputs/apk/release/app-release.apk
             android/radiosali-release.jks
             android/signing-credentials.txt
           retention-days: 90
-          if-no-files-found: warn
-
-      - name: Build native Debug and signed Release APKs
-        working-directory: android
-        run: |
-          gradle --no-daemon --stacktrace assembleDebug assembleRelease
-
-      - name: Verify APKs and release signature
-        working-directory: android
-        run: |
-          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
-          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-          test -s "$DEBUG_APK"
-          test -s "$RELEASE_APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$RELEASE_APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RELEASE_APK"
-
-      - name: Upload APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: radiosali-native-apks
-          path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            android/app/build/outputs/apk/release/app-release.apk
-          retention-days: 30

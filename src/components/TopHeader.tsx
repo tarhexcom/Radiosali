@@ -112,7 +112,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             className="flex items-center gap-2.5 cursor-pointer"
           >
             <img
-              src="/radiosali-logo.svg"
+              src="/radiosali-logo.png"
               alt="radiosali"
               className="w-8 h-8 object-contain rounded-xl shrink-0"
             />

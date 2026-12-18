@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Artwork } from '../components/Artwork';
 import { ChannelBannerCard } from '../components/ChannelBanner';
+import { MEDIA_GRID_CLASS, MediaCard, PLAYLIST_GRID_CLASS } from '../components/MediaCard';
 import { TrackRow } from '../components/TrackRow';
 import { usePlayer } from '../context/PlayerContext';
 import {
@@ -594,7 +595,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     <h2 className="text-lg font-extrabold text-[#22242B] dark:text-zinc-100">
                       کانال‌ها و پلی‌لیست‌ها
                     </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className={PLAYLIST_GRID_CLASS}>
                       {results.channels.map((ch) => (
                         <ChannelBannerCard
                           key={ch.id}
@@ -616,26 +617,18 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 {results && results.podcasts.length > 0 && (
                   <section className="space-y-3">
                     <h2 className="text-lg font-extrabold text-[#22242B] dark:text-zinc-100">پادکست‌ها</h2>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                    <div className={MEDIA_GRID_CLASS}>
                       {results.podcasts.map((pod) => (
-                        <button
+                        <MediaCard
                           key={pod.id}
-                          type="button"
+                          image={pod.cover_url || pod.image}
+                          title={pod.title}
+                          subtitle={pod.author_name || 'پادکست'}
+                          accent="purple"
                           onClick={() =>
                             onOpenDetail({ type: 'podcast', slug: pod.slug, title: pod.title })
                           }
-                          className="text-right rounded-2xl p-3 rs-card cursor-pointer"
-                        >
-                          <Artwork
-                            src={pod.cover_url || pod.image}
-                            alt={pod.title}
-                            className="w-full aspect-square mb-2.5"
-                            rounded="rounded-xl"
-                          />
-                          <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                            {pod.title}
-                          </p>
-                        </button>
+                        />
                       ))}
                     </div>
                   </section>
@@ -646,11 +639,14 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     <h2 className="text-lg font-extrabold text-[#22242B] dark:text-zinc-100">
                       کتاب‌های صوتی
                     </h2>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                    <div className={MEDIA_GRID_CLASS}>
                       {results.audiobooks.map((book) => (
-                        <button
+                        <MediaCard
                           key={book.id}
-                          type="button"
+                          image={book.cover_url || book.image}
+                          title={book.title}
+                          subtitle={book.author_name || 'کتاب صوتی'}
+                          accent="purple"
                           onClick={() =>
                             onOpenDetail({
                               type: 'audiobook',
@@ -658,18 +654,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                               title: book.title,
                             })
                           }
-                          className="text-right rounded-2xl p-3 rs-card cursor-pointer"
-                        >
-                          <Artwork
-                            src={book.cover_url || book.image}
-                            alt={book.title}
-                            className="w-full aspect-square mb-2.5"
-                            rounded="rounded-xl"
-                          />
-                          <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                            {book.title}
-                          </p>
-                        </button>
+                        />
                       ))}
                     </div>
                   </section>
@@ -907,32 +892,20 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           ) : albumsList.length === 0 ? (
             <p className="py-16 text-center text-sm text-[#9297A3]">آلبومی یافت نشد.</p>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            <div className={MEDIA_GRID_CLASS}>
               {albumsList.map((alb) => (
-                <button
+                <MediaCard
                   key={alb.id}
-                  type="button"
+                  image={alb.image_url}
+                  title={alb.title}
+                  subtitle={`${alb.artists?.[0]?.name || 'آلبوم'}${
+                    alb.tracks_count ? ` · ${formatPersianCount(alb.tracks_count)} قطعه` : ''
+                  }`}
+                  showPlayButton
                   onClick={() =>
                     onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
                   }
-                  className="group text-right rounded-2xl p-3 rs-card hover:border-[#39C9AD]/50 transition-all cursor-pointer"
-                >
-                  <Artwork
-                    src={alb.image_url}
-                    alt={alb.title}
-                    className="w-full aspect-square mb-3 group-hover:scale-[1.03] transition-transform"
-                    rounded="rounded-xl"
-                  />
-                  <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                    {alb.title}
-                  </p>
-                  <p className="text-xs text-[#9297A3] mt-0.5 truncate">
-                    {alb.artists?.[0]?.name || 'آلبوم'}
-                    {alb.tracks_count
-                      ? ` · ${formatPersianCount(alb.tracks_count)} قطعه`
-                      : ''}
-                  </p>
-                </button>
+                />
               ))}
             </div>
           )}
@@ -1014,7 +987,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           {filteredPlaylists.length === 0 ? (
             <p className="py-16 text-center text-sm text-[#9297A3]">پلی‌لیستی با این فیلتر یافت نشد.</p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div className={PLAYLIST_GRID_CLASS}>
               {filteredPlaylists.map((pl) => (
                 <ChannelBannerCard
                   key={pl.id}

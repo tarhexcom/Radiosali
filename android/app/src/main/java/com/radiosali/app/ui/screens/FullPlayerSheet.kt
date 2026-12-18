@@ -36,6 +36,7 @@ import com.radiosali.app.ui.components.ArtworkImage
 import com.radiosali.app.ui.components.LiveEqualizerBars
 import com.radiosali.app.ui.components.RsCard
 import com.radiosali.app.ui.theme.RadiosaliColors
+import com.radiosali.app.ui.theme.radiosali
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,12 +51,17 @@ fun FullPlayerSheet(
     onSeek: (Double) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onSetPlaybackSpeed: (Float) -> Unit = {},
+    onSetSleepTimer: (Int?) -> Unit = {},
     onToggleLike: () -> Unit,
     onDownload: () -> Unit,
+    onAddPlaylist: () -> Unit = {},
     onPlayQueueItem: (PlayableItem) -> Unit,
     onArtistClick: (String, String?) -> Unit,
     onAdCtaClick: (String?) -> Unit
 ) {
+    val palette = MaterialTheme.radiosali
+    var showUtilityPanel by remember { mutableStateOf(false) }
     val item = state.currentItem ?: return
     val context = LocalContext.current
     val isLive = item.kind == PlayableKind.LIVE
@@ -75,6 +81,8 @@ fun FullPlayerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        scrimColor = MaterialTheme.colorScheme.scrim,
         dragHandle = null,
         modifier = Modifier.fillMaxHeight(0.96f)
     ) {
@@ -87,8 +95,8 @@ fun FullPlayerSheet(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                RadiosaliColors.MintPrimary.copy(alpha = 0.20f),
-                                RadiosaliColors.PurpleAccent.copy(alpha = 0.08f),
+                                RadiosaliColors.MintPrimary.copy(alpha = if (palette.isDark) 0.16f else 0.20f),
+                                RadiosaliColors.PurpleAccent.copy(alpha = if (palette.isDark) 0.12f else 0.08f),
                                 Color.Transparent
                             )
                         )
@@ -101,13 +109,18 @@ fun FullPlayerSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                        .background(palette.headerBg.copy(alpha = 0.88f))
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "بستن", modifier = Modifier.size(28.dp))
+                        Icon(
+                            Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "بستن",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(28.dp)
+                        )
                     }
 
                     Row(
@@ -187,13 +200,13 @@ fun FullPlayerSheet(
                                         } else Modifier
                                     ) {
                                         if (item.kind == PlayableKind.TRACK) {
-                                            Icon(Icons.Rounded.Person, null, tint = RadiosaliColors.MintDark, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Person, null, tint = palette.mintText, modifier = Modifier.size(16.dp))
                                         }
                                         Text(
                                             text = item.artist,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (item.kind == PlayableKind.TRACK) RadiosaliColors.MintDark else MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (item.kind == PlayableKind.TRACK) palette.mintText else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -202,11 +215,23 @@ fun FullPlayerSheet(
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         if (!isLive) {
                                             IconButton(
+                                                onClick = onAddPlaylist,
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.CreateNewFolder,
+                                                    contentDescription = "افزودن به پلی‌لیست",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
                                                 onClick = onDownload,
                                                 modifier = Modifier
                                                     .size(40.dp)
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .background(if (isDownloaded) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                                    .background(if (isDownloaded) palette.mintSoftBg else Color.Transparent)
                                             ) {
                                                 Icon(
                                                     if (isDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
@@ -220,12 +245,12 @@ fun FullPlayerSheet(
                                             modifier = Modifier
                                                 .size(40.dp)
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .background(if (isLiked) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                                .background(if (isLiked) palette.purpleSoftBg else Color.Transparent)
                                         ) {
                                             Icon(
                                                 if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                                 contentDescription = "علاقه‌مندی",
-                                                tint = if (isLiked) RadiosaliColors.PurpleAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                tint = if (isLiked) palette.purpleText else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -282,8 +307,8 @@ fun FullPlayerSheet(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Icon(Icons.Rounded.Radio, null, tint = RadiosaliColors.MintDark, modifier = Modifier.size(18.dp))
-                                            Text("پخش زنده radiosali", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RadiosaliColors.MintDark)
+                                            Icon(Icons.Rounded.Radio, null, tint = palette.mintText, modifier = Modifier.size(18.dp))
+                                            Text("پخش زنده radiosali", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.mintText)
                                         }
                                         if (state.isPlaying) LiveEqualizerBars(barHeight = 16.dp)
                                     }
@@ -320,7 +345,7 @@ fun FullPlayerSheet(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (state.shuffle) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                        .background(if (state.shuffle) palette.mintSoftBg else Color.Transparent)
                                 ) {
                                     Icon(
                                         Icons.Rounded.Shuffle,
@@ -329,7 +354,12 @@ fun FullPlayerSheet(
                                     )
                                 }
                                 IconButton(onClick = onPrev, enabled = !state.isAdLocked && !isLive) {
-                                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "قبلی", modifier = Modifier.size(30.dp))
+                                    Icon(
+                                        Icons.Rounded.SkipPrevious,
+                                        contentDescription = "قبلی",
+                                        tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
+                                        modifier = Modifier.size(30.dp)
+                                    )
                                 }
                                 IconButton(
                                     onClick = onTogglePlay,
@@ -351,7 +381,12 @@ fun FullPlayerSheet(
                                     }
                                 }
                                 IconButton(onClick = onNext, enabled = !state.isAdLocked && !isLive) {
-                                    Icon(Icons.Rounded.SkipNext, contentDescription = "بعدی", modifier = Modifier.size(30.dp))
+                                    Icon(
+                                        Icons.Rounded.SkipNext,
+                                        contentDescription = "بعدی",
+                                        tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
+                                        modifier = Modifier.size(30.dp)
+                                    )
                                 }
                                 IconButton(
                                     onClick = onCycleRepeat,
@@ -359,13 +394,112 @@ fun FullPlayerSheet(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (state.repeatMode != RepeatModeState.OFF) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                        .background(if (state.repeatMode != RepeatModeState.OFF) palette.mintSoftBg else Color.Transparent)
                                 ) {
                                     Icon(
                                         imageVector = if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                                         contentDescription = "تکرار",
                                         tint = if (state.repeatMode != RepeatModeState.OFF) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+
+                            // Utility Row: Speed & Sleep Timer (matching NowPlayingSheet.tsx)
+                            if (!isAd) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!isLive) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = palette.inputBg,
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.cardBorder),
+                                            modifier = Modifier.clickable { showUtilityPanel = !showUtilityPanel }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Speed, null, tint = palette.mintText, modifier = Modifier.size(15.dp))
+                                                Text("${state.playbackSpeed}x", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (state.sleepSecondsLeft != null) palette.purpleSoftBg else palette.inputBg,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.cardBorder),
+                                        modifier = Modifier.clickable { showUtilityPanel = !showUtilityPanel }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Bedtime, null, tint = palette.purpleText, modifier = Modifier.size(15.dp))
+                                            Text(
+                                                text = state.sleepSecondsLeft?.let { LyricsParser.formatDuration(it) } ?: "تایمر خواب",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                                if (showUtilityPanel) {
+                                    RsCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (!isLive) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { spd ->
+                                                        val sel = state.playbackSpeed == spd
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = if (sel) RadiosaliColors.MintPrimary else palette.inputBg,
+                                                            modifier = Modifier.clickable { onSetPlaybackSpeed(spd) }
+                                                        ) {
+                                                            Text(
+                                                                "${spd}x",
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                listOf(null to "خاموش", 15 to "۱۵د", 30 to "۳۰د", 45 to "۴۵د", 60 to "۶۰د").forEach { (mins, lbl) ->
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = palette.inputBg,
+                                                        modifier = Modifier.clickable {
+                                                            onSetSleepTimer(mins)
+                                                            showUtilityPanel = false
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            lbl,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -383,12 +517,12 @@ fun FullPlayerSheet(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                Icon(Icons.Rounded.Mic, null, tint = RadiosaliColors.MintDark, modifier = Modifier.size(14.dp))
+                                                Icon(Icons.Rounded.Mic, null, tint = palette.mintText, modifier = Modifier.size(14.dp))
                                                 Text(
                                                     text = if (state.lyricsLoading) "در حال بررسی متن هماهنگ..." else if (isTimed) "متن هماهنگ با موزیک" else "متن آهنگ",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = RadiosaliColors.MintDark
+                                                    color = palette.mintText
                                                 )
                                             }
                                             Text("نمای کامل", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -439,7 +573,7 @@ fun FullPlayerSheet(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(16.dp))
-                                            .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                            .background(if (active) palette.mintSoftBg else Color.Transparent)
                                             .clickable { if (line.timeSeconds >= 0.0) onSeek(line.timeSeconds) }
                                             .padding(horizontal = 16.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -449,7 +583,7 @@ fun FullPlayerSheet(
                                             text = line.text,
                                             fontSize = if (active) 19.sp else 15.sp,
                                             fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                            color = if (active) RadiosaliColors.MintDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (active) palette.mintText else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (line.timeSeconds >= 0.0) {
@@ -481,7 +615,7 @@ fun FullPlayerSheet(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (current) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                            .background(if (current) palette.mintSoftBg else Color.Transparent)
                                             .clickable { onPlayQueueItem(qItem) }
                                             .padding(10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -495,7 +629,7 @@ fun FullPlayerSheet(
                                                 fontSize = 13.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                color = if (current) RadiosaliColors.MintDark else MaterialTheme.colorScheme.onSurface
+                                                color = if (current) palette.mintText else MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(qItem.artist, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                         }

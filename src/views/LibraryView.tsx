@@ -359,7 +359,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenDetail }) => {
                                 moveTrackInUserPlaylist(activePlaylist.id, idx, idx - 1)
                               }
                               aria-label="انتقال به بالا"
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#22242B] disabled:opacity-30 cursor-pointer"
+                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#22242B] dark:hover:text-zinc-100 disabled:opacity-30 cursor-pointer"
                             >
                               <ArrowUp className="w-4 h-4" />
                             </button>
@@ -370,7 +370,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenDetail }) => {
                                 moveTrackInUserPlaylist(activePlaylist.id, idx, idx + 1)
                               }
                               aria-label="انتقال به پایین"
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#22242B] disabled:opacity-30 cursor-pointer"
+                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#22242B] dark:hover:text-zinc-100 disabled:opacity-30 cursor-pointer"
                             >
                               <ArrowDown className="w-4 h-4" />
                             </button>
@@ -494,7 +494,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenDetail }) => {
                           type="button"
                           onClick={() => downloadItem(dl.item)}
                           aria-label="تلاش مجدد"
-                          className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#39C9AD] hover:bg-[#E5F8F3] cursor-pointer"
+                          className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#39C9AD] hover:bg-[#E5F8F3] dark:hover:bg-[#39C9AD]/15 cursor-pointer"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>

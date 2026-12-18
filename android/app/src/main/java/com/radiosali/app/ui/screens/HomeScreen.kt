@@ -30,31 +30,35 @@ import com.radiosali.app.domain.util.LyricsParser
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.ui.components.ArtworkImage
 import com.radiosali.app.ui.components.BannerSlotCard
+import com.radiosali.app.ui.components.CardMetrics
 import com.radiosali.app.ui.components.ChannelBannerCard
+import com.radiosali.app.ui.components.MediaSquareCard
 import com.radiosali.app.ui.components.RsCard
 import com.radiosali.app.ui.components.TrackRow
 import com.radiosali.app.ui.theme.RadiosaliColors
+import com.radiosali.app.ui.theme.radiosali
 import com.radiosali.app.ui.viewmodel.CatalogUiState
+
+private enum class ShortcutTone { MINT, PURPLE, AMBER, SKY }
 
 private data class CategoryShortcutItem(
     val id: String,
     val label: String,
     val icon: ImageVector,
-    val bg: Color,
-    val tint: Color,
+    val tone: ShortcutTone,
     val target: String,
     val isSpoken: Boolean = false
 )
 
 private val HOME_SHORTCUTS = listOf(
-    CategoryShortcutItem("pop", "پاپ", Icons.Rounded.Whatshot, RadiosaliColors.SoftMint, RadiosaliColors.MintDark, "pop"),
-    CategoryShortcutItem("rock", "راک", Icons.Rounded.GraphicEq, RadiosaliColors.LightPurple, RadiosaliColors.PurpleAccent, "rock"),
-    CategoryShortcutItem("classical", "کلاسیک", Icons.Rounded.MusicNote, Color(0xFFFEF3C7), Color(0xFFD97706), "classical"),
-    CategoryShortcutItem("traditional", "سنتی", Icons.Rounded.AutoAwesome, RadiosaliColors.SoftMint, RadiosaliColors.MintDark, "sonati"),
-    CategoryShortcutItem("electronic", "الکترونیک", Icons.Rounded.Waves, Color(0xFFE0F2FE), Color(0xFF0284C7), "electronic"),
-    CategoryShortcutItem("jazz", "جاز", Icons.Rounded.Album, RadiosaliColors.LightPurple, RadiosaliColors.PurpleAccent, "jazz"),
-    CategoryShortcutItem("relax", "آرامش", Icons.Rounded.Headphones, RadiosaliColors.SoftMint, RadiosaliColors.MintDark, "relax"),
-    CategoryShortcutItem("podcasts", "پادکست", Icons.Rounded.Mic, RadiosaliColors.LightPurple, RadiosaliColors.PurpleAccent, "spoken", isSpoken = true)
+    CategoryShortcutItem("pop", "پاپ", Icons.Rounded.Whatshot, ShortcutTone.MINT, "pop"),
+    CategoryShortcutItem("rock", "راک", Icons.Rounded.GraphicEq, ShortcutTone.PURPLE, "rock"),
+    CategoryShortcutItem("classical", "کلاسیک", Icons.Rounded.MusicNote, ShortcutTone.AMBER, "classical"),
+    CategoryShortcutItem("traditional", "سنتی", Icons.Rounded.AutoAwesome, ShortcutTone.MINT, "sonati"),
+    CategoryShortcutItem("electronic", "الکترونیک", Icons.Rounded.Waves, ShortcutTone.SKY, "electronic"),
+    CategoryShortcutItem("jazz", "جاز", Icons.Rounded.Album, ShortcutTone.PURPLE, "jazz"),
+    CategoryShortcutItem("relax", "آرامش", Icons.Rounded.Headphones, ShortcutTone.MINT, "relax"),
+    CategoryShortcutItem("podcasts", "پادکست", Icons.Rounded.Mic, ShortcutTone.PURPLE, "spoken", isSpoken = true)
 )
 
 @Composable
@@ -62,6 +66,7 @@ fun HomeScreen(
     catalog: CatalogUiState,
     playerState: PlayerUiState,
     recentItems: List<PlayableItem>,
+    recentPlaylistSlugs: List<String> = emptyList(),
     likedIds: Set<String>,
     downloadedIds: Set<String>,
     downloadingIds: Set<String>,
@@ -85,7 +90,15 @@ fun HomeScreen(
     var heroIdx by remember { mutableIntStateOf(0) }
     val activeHero = heroTracks.getOrNull(heroIdx) ?: heroTracks.firstOrNull()
     val popularPlayables = remember(catalog.popularTracks) { catalog.popularTracks.map { it.toPlayable() } }
-    val parentPlaylists = remember(catalog.playlists) { catalog.playlists.filter { it.parentId == null } }
+    val recentPlaylistRank = remember(recentPlaylistSlugs) {
+        recentPlaylistSlugs.withIndex().associate { (idx, slug) -> slug to idx }
+    }
+    val parentPlaylists = remember(catalog.playlists, recentPlaylistRank) {
+        val parents = catalog.playlists.filter { it.parentId == null }
+        if (recentPlaylistRank.isEmpty()) parents
+        else parents.sortedBy { recentPlaylistRank[it.slug] ?: Int.MAX_VALUE }
+    }
+    val carouselPlaylists = remember(parentPlaylists) { parentPlaylists.take(12) }
     val spotlightHubs = remember(parentPlaylists) {
         val hubs = parentPlaylists.filter { it.childrenCount > 0 || it.hub }
         (if (hubs.size >= 2) hubs else parentPlaylists).take(2)
@@ -94,19 +107,22 @@ fun HomeScreen(
         val spotIds = spotlightHubs.map { it.id }.toSet()
         parentPlaylists.filter { it.id !in spotIds }.take(6)
     }
+    val palette = MaterialTheme.radiosali
     val cleanGenres = remember(catalog.genres) {
         catalog.genres.filter { it.name.isNotBlank() && !it.name.startsWith("lang:", true) }.take(8)
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
             top = 16.dp,
             bottom = if (playerState.currentItem != null) 168.dp else 96.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(28.dp)
+        verticalArrangement = Arrangement.spacedBy(26.dp)
     ) {
         // 1. Circular Category Shortcuts (4x2 grid matching HomeView.tsx mobile layout)
         item {
@@ -121,6 +137,18 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             rowCats.forEach { cat ->
+                                val bg = when (cat.tone) {
+                                    ShortcutTone.MINT -> palette.mintSoftBg
+                                    ShortcutTone.PURPLE -> palette.purpleSoftBg
+                                    ShortcutTone.AMBER -> palette.amberSoftBg
+                                    ShortcutTone.SKY -> palette.skySoftBg
+                                }
+                                val tint = when (cat.tone) {
+                                    ShortcutTone.MINT -> palette.mintText
+                                    ShortcutTone.PURPLE -> palette.purpleText
+                                    ShortcutTone.AMBER -> palette.amberText
+                                    ShortcutTone.SKY -> palette.skyText
+                                }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -139,14 +167,25 @@ fun HomeScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(56.dp)
-                                            .shadow(4.dp, CircleShape, ambientColor = Color(0xFF22242B).copy(0.08f))
+                                            .shadow(if (palette.isDark) 6.dp else 4.dp, CircleShape, ambientColor = palette.cardShadow, spotColor = palette.cardShadow)
                                             .clip(CircleShape)
-                                            .background(cat.bg),
+                                            .background(bg)
+                                            .border(
+                                                width = if (palette.isDark) 1.dp else 0.dp,
+                                                color = if (palette.isDark) tint.copy(alpha = 0.22f) else Color.Transparent,
+                                                shape = CircleShape
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(cat.icon, contentDescription = cat.label, tint = cat.tint, modifier = Modifier.size(24.dp))
+                                        Icon(cat.icon, contentDescription = cat.label, tint = tint, modifier = Modifier.size(24.dp))
                                     }
-                                    Text(cat.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text(
+                                        text = cat.label,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -347,47 +386,65 @@ fun HomeScreen(
                         }
                         ActionLink("کتابخانه من") { onNavigateTab(AppTab.LIBRARY) }
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                         items(recentItems.take(10), key = { it.uid }) { item ->
                             val isActive = playerState.currentItem?.uid == item.uid
-                            RsCard(
-                                modifier = Modifier.width(144.dp),
-                                shape = RoundedCornerShape(18.dp),
-                                borderColor = if (isActive) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.outlineVariant,
-                                onClick = { if (isActive) onTogglePlay() else onPlayItem(item, recentItems) }
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
-                                        ArtworkImage(item.coverUrl, item.title, Modifier.fillMaxSize(), RoundedCornerShape(12.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(6.dp)
-                                                .size(32.dp)
-                                                .shadow(4.dp, CircleShape)
-                                                .clip(CircleShape)
-                                                .background(RadiosaliColors.MintPrimary),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                if (isActive && playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(item.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(item.artist, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
+                            MediaSquareCard(
+                                imageUrl = item.coverUrl,
+                                title = item.title,
+                                subtitle = item.artist,
+                                isActive = isActive,
+                                isPlaying = isActive && playerState.isPlaying,
+                                showPlayButton = true,
+                                onClick = { if (isActive) onTogglePlay() else onPlayItem(item, recentItems) },
+                                modifier = Modifier.width(CardMetrics.MediaRailWidth)
+                            )
                         }
                     }
                 }
             }
         }
 
-        // 4. Central Banner Slots (Pair 1 & Pair 2)
+        // 4. Featured Playlists Carousel + Spotlight Hubs (Promoted High on Home, Recently Played First)
+        if (parentPlaylists.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionHeader("پلی‌لیست‌های برگزیده", "همه و زیرمجموعه‌ها") { onNavigateExplore(ExploreSection.PLAYLISTS) }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
+                        items(carouselPlaylists, key = { "rail-${it.id}" }) { pl ->
+                            ChannelBannerCard(
+                                channel = pl,
+                                isRecent = pl.slug in recentPlaylistRank,
+                                onClick = { onOpenDetail(DetailRoute.Playlist(pl.slug, pl.name, pl)) },
+                                modifier = Modifier.width(CardMetrics.PlaylistRailWidth)
+                            )
+                        }
+                    }
+                    spotlightHubs.forEach { hub ->
+                        ChannelBannerCard(
+                            channel = hub,
+                            layout = "spotlight",
+                            onClick = { onOpenDetail(DetailRoute.Playlist(hub.slug, hub.name, hub)) }
+                        )
+                    }
+                    shelfPlaylists.chunked(2).forEach { pair ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
+                            pair.forEach { pl ->
+                                ChannelBannerCard(
+                                    channel = pl,
+                                    isRecent = pl.slug in recentPlaylistRank,
+                                    onClick = { onOpenDetail(DetailRoute.Playlist(pl.slug, pl.name, pl)) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Central Banner Slots (Pair 1 & Pair 2)
         val pair1 = catalog.bannerSlots["home_pair_1"]
         val pair2 = catalog.bannerSlots["home_pair_2"]
         if (pair1?.enabled == true || pair2?.enabled == true) {
@@ -402,48 +459,22 @@ fun HomeScreen(
         // 5. Recommended Albums (2-Column RsCard grid matching HomeView.tsx)
         if (catalog.albums.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                     SectionHeader("آلبوم‌های پیشنهادی", "همه آلبوم‌ها") { onNavigateExplore(ExploreSection.ALBUMS) }
                     catalog.albums.take(6).chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                             pair.forEach { alb ->
-                                RsCard(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(18.dp),
-                                    onClick = { onOpenDetail(DetailRoute.Album(alb.slug, alb.title)) }
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        ArtworkImage(alb.imageUrl, alb.title, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
-                                        Text(alb.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                text = alb.artists?.firstOrNull()?.name ?: "آلبوم",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(CircleShape)
-                                                    .background(RadiosaliColors.MintPrimary),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                            }
-                                        }
-                                    }
-                                }
+                                MediaSquareCard(
+                                    imageUrl = alb.imageUrl,
+                                    title = alb.title,
+                                    subtitle = alb.artists?.firstOrNull()?.name ?: "آلبوم",
+                                    showPlayButton = true,
+                                    onClick = { onOpenDetail(DetailRoute.Album(alb.slug, alb.title)) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        Spacer(Modifier.height(12.dp))
                     }
                 }
             }
@@ -540,7 +571,8 @@ fun HomeScreen(
                                 pair.forEach { genre ->
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        color = palette.inputBg,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.cardBorder),
                                         modifier = Modifier
                                             .weight(1f)
                                             .clickable { onOpenDetail(DetailRoute.Genre(genre.slug, genre.name)) }
@@ -549,6 +581,7 @@ fun HomeScreen(
                                             text = genre.name,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
@@ -573,7 +606,7 @@ fun HomeScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader("کانال‌های رادیو زنده", "نمای کامل") { onNavigateTab(AppTab.LIVE) }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                         items(catalog.liveChannels, key = { it.id }) { ch ->
                             val isCurrent = playerState.currentItem?.uid == "live:${ch.slug}"
                             ChannelBannerCard(
@@ -583,7 +616,7 @@ fun HomeScreen(
                                 isPlaying = isCurrent && playerState.isPlaying,
                                 isBuffering = isCurrent && playerState.isBuffering,
                                 onClick = { if (isCurrent) onTogglePlay() else onPlayLive(ch) },
-                                modifier = Modifier.width(262.dp)
+                                modifier = Modifier.width(CardMetrics.PlaylistRailWidth)
                             )
                         }
                     }
@@ -591,33 +624,6 @@ fun HomeScreen(
             }
         }
 
-        // 9. Featured Playlists (Spotlight Hubs + 2-Column Compact Cards)
-        if (parentPlaylists.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionHeader("پلی‌لیست‌های برگزیده", "همه و زیرمجموعه‌ها") { onNavigateExplore(ExploreSection.PLAYLISTS) }
-                    spotlightHubs.forEach { hub ->
-                        ChannelBannerCard(
-                            channel = hub,
-                            layout = "spotlight",
-                            onClick = { onOpenDetail(DetailRoute.Playlist(hub.slug, hub.name, hub)) }
-                        )
-                    }
-                    shelfPlaylists.chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            pair.forEach { pl ->
-                                ChannelBannerCard(
-                                    channel = pl,
-                                    onClick = { onOpenDetail(DetailRoute.Playlist(pl.slug, pl.name, pl)) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
 
         // 10. Wide Central Banner Slot
         val midWide = catalog.bannerSlots["home_mid_wide"]
@@ -676,19 +682,16 @@ fun HomeScreen(
                         catalog.audiobooks.take(2).forEach { add(Triple("b-${it.id}", it.title, Pair("کتاب صوتی", it.coverUrl ?: it.image)) to DetailRoute.Audiobook(it.slug, it.title)) }
                     }
                     mixed.chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                             pair.forEach { (meta, route) ->
-                                RsCard(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(18.dp),
-                                    onClick = { onOpenDetail(route) }
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        ArtworkImage(meta.third.second, meta.second, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
-                                        Text(meta.second, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(meta.third.first, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                                MediaSquareCard(
+                                    imageUrl = meta.third.second,
+                                    title = meta.second,
+                                    subtitle = meta.third.first,
+                                    subtitleColor = palette.purpleText,
+                                    onClick = { onOpenDetail(route) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
@@ -713,12 +716,13 @@ private fun SectionHeader(title: String, actionLabel: String, onAction: () -> Un
 
 @Composable
 private fun ActionLink(label: String, onClick: () -> Unit) {
+    val tint = MaterialTheme.radiosali.mintText
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.clickable { onClick() }
     ) {
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = RadiosaliColors.MintPrimary)
-        Icon(Icons.Rounded.ChevronLeft, null, tint = RadiosaliColors.MintPrimary, modifier = Modifier.size(16.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = tint)
+        Icon(Icons.Rounded.ChevronLeft, null, tint = tint, modifier = Modifier.size(16.dp))
     }
 }

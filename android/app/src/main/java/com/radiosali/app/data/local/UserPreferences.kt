@@ -14,10 +14,18 @@ class UserPreferences(private val context: Context) {
     private val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
     private val KEY_LANGUAGE = stringPreferencesKey("language")
     private val KEY_BANNER_ENDPOINT = stringPreferencesKey("central_banner_endpoint")
+    private val KEY_RECENT_PLAYLISTS = stringPreferencesKey("recent_playlist_slugs")
 
     val isDarkTheme: Flow<Boolean> = context.dataStore.data.map { it[KEY_DARK_THEME] ?: false }
     val language: Flow<String> = context.dataStore.data.map { it[KEY_LANGUAGE] ?: "fa" }
     val bannerEndpoint: Flow<String> = context.dataStore.data.map { it[KEY_BANNER_ENDPOINT] ?: "" }
+    val recentPlaylistSlugs: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_RECENT_PLAYLISTS]
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+    }
 
     suspend fun setDarkTheme(dark: Boolean) {
         context.dataStore.edit { it[KEY_DARK_THEME] = dark }
@@ -29,5 +37,19 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setBannerEndpoint(url: String) {
         context.dataStore.edit { it[KEY_BANNER_ENDPOINT] = url.trim() }
+    }
+
+    suspend fun recordRecentPlaylist(slug: String) {
+        val clean = slug.trim().replace(",", "")
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_RECENT_PLAYLISTS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && it != clean }
+                ?: emptyList()
+            val updated = (listOf(clean) + current).take(20)
+            prefs[KEY_RECENT_PLAYLISTS] = updated.joinToString(",")
+        }
     }
 }

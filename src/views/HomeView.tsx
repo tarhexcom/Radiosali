@@ -19,6 +19,13 @@ import {
 import { Artwork } from '../components/Artwork';
 import { BannerSlot } from '../components/BannerSlot';
 import { ChannelBannerCard } from '../components/ChannelBanner';
+import {
+  MEDIA_GRID_CLASS,
+  MEDIA_RAIL_ITEM_CLASS,
+  MediaCard,
+  PLAYLIST_GRID_CLASS,
+  PLAYLIST_RAIL_ITEM_CLASS,
+} from '../components/MediaCard';
 import { TrackRow } from '../components/TrackRow';
 import { usePlayer } from '../context/PlayerContext';
 import { trackToPlayable } from '../services/radioApi';
@@ -166,6 +173,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     currentItem,
     isPlaying,
     recentItems,
+    recentPlaylistSlugs,
     playItem,
     playLiveChannel,
     togglePlay,
@@ -173,6 +181,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   } = usePlayer();
 
   const [heroIdx, setHeroIdx] = useState(0);
+  const playlistsRailRef = useRef<HTMLDivElement | null>(null);
   const liveRailRef = useRef<HTMLDivElement | null>(null);
   const artistsRailRef = useRef<HTMLDivElement | null>(null);
   const isFa = language === 'fa';
@@ -196,7 +205,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
 
   const popularPlayables = useMemo(() => popularTracks.map(trackToPlayable), [popularTracks]);
-  const parentPlaylists = useMemo(() => playlists.filter((p) => !p.parent_id), [playlists]);
+  const recentPlaylistRank = useMemo(() => {
+    const map = new Map<string, number>();
+    recentPlaylistSlugs.forEach((slug, idx) => map.set(slug, idx));
+    return map;
+  }, [recentPlaylistSlugs]);
+
+  const parentPlaylists = useMemo(() => {
+    const parents = playlists.filter((p) => !p.parent_id);
+    if (recentPlaylistRank.size === 0) return parents;
+    return [...parents].sort((a, b) => {
+      const ra = recentPlaylistRank.has(a.slug) ? recentPlaylistRank.get(a.slug)! : Number.MAX_SAFE_INTEGER;
+      const rb = recentPlaylistRank.has(b.slug) ? recentPlaylistRank.get(b.slug)! : Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  }, [playlists, recentPlaylistRank]);
+
+  const carouselPlaylists = useMemo(() => parentPlaylists.slice(0, 12), [parentPlaylists]);
 
   const spotlightHubs = useMemo(() => {
     const hubs = parentPlaylists.filter((p) => (p.children_count || 0) > 0 || p.has_children);
@@ -268,7 +293,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigateExplore('categories')}
-            className="text-xs font-bold text-[#39C9AD] hover:text-[#28A88F] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            className="text-xs font-bold text-[#39C9AD] hover:text-[#28A88F] dark:hover:text-[#54D5BD] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span>{isFa ? 'همه دسته‌ها' : 'All Categories'}</span>
             <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
@@ -496,41 +521,134 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
 
-          <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar">
+          <div className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar">
             {recentItems.slice(0, 10).map((item) => {
               const active = currentItem?.uid === item.uid;
               return (
-                <button
-                  key={item.uid}
-                  type="button"
-                  onClick={() => (active ? togglePlay() : playItem(item, recentItems))}
-                  className={`group w-36 sm:w-40 shrink-0 text-right rounded-2xl p-2.5 rs-card transition-all cursor-pointer ${
-                    active ? 'ring-2 ring-[#39C9AD]' : 'hover:border-[#39C9AD]/50'
-                  }`}
-                >
-                  <div className="relative overflow-hidden rounded-xl mb-2.5">
-                    <Artwork
-                      src={item.coverUrl}
-                      alt={item.title}
-                      className="w-full aspect-square group-hover:scale-[1.04] transition-transform duration-200"
-                      rounded="rounded-xl"
-                    />
-                    <span className="absolute bottom-2 left-2 w-8 h-8 rounded-full bg-[#39C9AD] text-white flex items-center justify-center shadow-md">
-                      {active && isPlaying ? (
-                        <Pause className="w-3.5 h-3.5 fill-white" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5 fill-white" />
-                      )}
-                    </span>
-                  </div>
-                  <p className="text-xs font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                    {item.title}
-                  </p>
-                  <p className="text-[11px] text-[#9297A3] truncate mt-0.5">{item.artist}</p>
-                </button>
+                <div key={item.uid} className={MEDIA_RAIL_ITEM_CLASS}>
+                  <MediaCard
+                    image={item.coverUrl}
+                    title={item.title}
+                    subtitle={item.artist}
+                    active={active}
+                    isPlaying={active && isPlaying}
+                    showPlayButton
+                    onClick={() => (active ? togglePlay() : playItem(item, recentItems))}
+                  />
+                </div>
               );
             })}
           </div>
+        </section>
+      )}
+
+      {/* Featured Playlists Carousel + Spotlight Hubs (Promoted High on Home, Recently Played First) */}
+      {parentPlaylists.length > 0 && (
+        <section
+          aria-label={isFa ? 'پلی‌لیست‌های برگزیده' : 'Featured Playlists'}
+          className="space-y-4"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100 truncate">
+                {isFa ? 'پلی‌لیست‌های برگزیده' : 'Featured Playlists'}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden md:flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => scrollRail(playlistsRailRef, 'prev')}
+                  aria-label="قبلی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollRail(playlistsRailRef, 'next')}
+                  aria-label="بعدی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateExplore('playlists')}
+                className="min-h-[38px] px-2 text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>{isFa ? 'همه و زیرمجموعه‌ها' : 'All & Sub-Playlists'}</span>
+                <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={playlistsRailRef}
+            className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar items-stretch"
+          >
+            {carouselPlaylists.map((pl) => {
+              const isRecentPl = recentPlaylistRank.has(pl.slug);
+              return (
+                <div key={`rail-${pl.id}`} className={PLAYLIST_RAIL_ITEM_CLASS}>
+                  <ChannelBannerCard
+                    channel={pl}
+                    isRecent={isRecentPl}
+                    onClick={() =>
+                      onOpenDetail({
+                        type: 'playlist',
+                        slug: pl.slug,
+                        title: pl.name,
+                        channel: pl,
+                      })
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          {spotlightHubs.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+              {spotlightHubs.map((hub) => (
+                <ChannelBannerCard
+                  key={`spot-${hub.id}`}
+                  channel={hub}
+                  layout="spotlight"
+                  onClick={() =>
+                    onOpenDetail({
+                      type: 'playlist',
+                      slug: hub.slug,
+                      title: hub.name,
+                      channel: hub,
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
+
+          {shelfPlaylists.length > 0 && (
+            <div className={PLAYLIST_GRID_CLASS}>
+              {shelfPlaylists.map((pl) => (
+                <ChannelBannerCard
+                  key={pl.id}
+                  channel={pl}
+                  isRecent={recentPlaylistRank.has(pl.slug)}
+                  onClick={() =>
+                    onOpenDetail({
+                      type: 'playlist',
+                      slug: pl.slug,
+                      title: pl.name,
+                      channel: pl,
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -562,36 +680,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div className={MEDIA_GRID_CLASS}>
             {albums.slice(0, 5).map((alb) => (
-              <button
+              <MediaCard
                 key={alb.id}
-                type="button"
+                image={alb.image_url}
+                title={alb.title}
+                subtitle={alb.artists?.[0]?.name || 'آلبوم'}
+                showPlayButton
                 onClick={() =>
                   onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
                 }
-                className="group text-right rounded-2xl p-2.5 rs-card hover:border-[#39C9AD]/60 transition-all cursor-pointer flex flex-col"
-              >
-                <div className="relative overflow-hidden rounded-xl mb-2.5 bg-[#F7F8FA] dark:bg-[#1B202B]">
-                  <Artwork
-                    src={alb.image_url}
-                    alt={alb.title}
-                    className="w-full aspect-square group-hover:scale-[1.04] transition-transform duration-200"
-                    rounded="rounded-xl"
-                  />
-                </div>
-                <p className="text-[13px] font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                  {alb.title}
-                </p>
-                <div className="mt-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#9297A3] truncate">
-                    {alb.artists?.[0]?.name || 'آلبوم'}
-                  </span>
-                  <span className="w-7 h-7 rounded-full bg-[#39C9AD] text-white flex items-center justify-center shrink-0 shadow-xs group-hover:bg-[#54D5BD] transition-colors">
-                    <Play className="w-3.5 h-3.5 fill-white" />
-                  </span>
-                </div>
-              </button>
+              />
             ))}
           </div>
         </section>
@@ -736,12 +836,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <div
             ref={liveRailRef}
-            className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar"
+            className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar items-stretch"
           >
             {liveChannels.map((ch) => {
               const isCurrent = currentItem?.uid === `live:${ch.slug}`;
               return (
-                <div key={ch.id} className="w-[260px] sm:w-[276px] shrink-0 snap-start">
+                <div key={ch.id} className={PLAYLIST_RAIL_ITEM_CLASS}>
                   <ChannelBannerCard
                     channel={ch}
                     isLive
@@ -762,63 +862,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Featured Playlists (Parent Hubs + Sub-Playlists) */}
-      {parentPlaylists.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
-              {isFa ? 'پلی‌لیست‌های برگزیده' : 'Featured Playlists'}
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigateExplore('playlists')}
-              className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span>{isFa ? 'همه و زیرمجموعه‌ها' : 'All & Sub-Playlists'}</span>
-              <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
-            </button>
-          </div>
-
-          {spotlightHubs.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {spotlightHubs.map((hub) => (
-                <ChannelBannerCard
-                  key={`spot-${hub.id}`}
-                  channel={hub}
-                  layout="spotlight"
-                  onClick={() =>
-                    onOpenDetail({
-                      type: 'playlist',
-                      slug: hub.slug,
-                      title: hub.name,
-                      channel: hub,
-                    })
-                  }
-                />
-              ))}
-            </div>
-          )}
-
-          {shelfPlaylists.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {shelfPlaylists.map((pl) => (
-                <ChannelBannerCard
-                  key={pl.id}
-                  channel={pl}
-                  onClick={() =>
-                    onOpenDetail({
-                      type: 'playlist',
-                      slug: pl.slug,
-                      title: pl.name,
-                      channel: pl,
-                    })
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </section>
-      )}
 
       {/* Wide Central Ad Banner Slot Between Playlists & Artists */}
       {bannerSlots.home_mid_wide?.enabled && (
@@ -915,49 +958,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div className={MEDIA_GRID_CLASS}>
             {podcasts.slice(0, 3).map((pod) => (
-              <button
+              <MediaCard
                 key={`pod-${pod.id}`}
-                type="button"
+                image={pod.cover_url || pod.image}
+                title={pod.title}
+                subtitle="پادکست"
+                accent="purple"
                 onClick={() =>
                   onOpenDetail({ type: 'podcast', slug: pod.slug, title: pod.title })
                 }
-                className="group text-right rounded-2xl p-3 rs-card hover:border-[#8171D9]/50 transition-all cursor-pointer"
-              >
-                <Artwork
-                  src={pod.cover_url || pod.image}
-                  alt={pod.title}
-                  className="w-full aspect-square mb-3 group-hover:scale-[1.03] transition-transform duration-200"
-                  rounded="rounded-xl"
-                />
-                <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                  {pod.title}
-                </p>
-                <p className="text-xs text-[#9297A3] mt-1 truncate">پادکست</p>
-              </button>
+              />
             ))}
 
             {audiobooks.slice(0, 2).map((book) => (
-              <button
+              <MediaCard
                 key={`ab-${book.id}`}
-                type="button"
+                image={book.cover_url || book.image}
+                title={book.title}
+                subtitle="کتاب صوتی"
+                accent="purple"
                 onClick={() =>
                   onOpenDetail({ type: 'audiobook', slug: book.slug, title: book.title })
                 }
-                className="group text-right rounded-2xl p-3 rs-card hover:border-[#8171D9]/50 transition-all cursor-pointer"
-              >
-                <Artwork
-                  src={book.cover_url || book.image}
-                  alt={book.title}
-                  className="w-full aspect-square mb-3 group-hover:scale-[1.03] transition-transform duration-200"
-                  rounded="rounded-xl"
-                />
-                <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                  {book.title}
-                </p>
-                <p className="text-xs text-[#9297A3] mt-1 truncate">کتاب صوتی</p>
-              </button>
+              />
             ))}
           </div>
         </section>

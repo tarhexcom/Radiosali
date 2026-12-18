@@ -52,6 +52,9 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
     val bannerEndpoint: StateFlow<String> = prefs.bannerEndpoint
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
+    val recentPlaylistSlugs: StateFlow<List<String>> = prefs.recentPlaylistSlugs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val _catalog = MutableStateFlow(CatalogUiState())
     val catalog: StateFlow<CatalogUiState> = _catalog.asStateFlow()
 
@@ -269,6 +272,11 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
 
     fun clearRecent() {
         viewModelScope.launch(Dispatchers.IO) { dao.clearRecent() }
+    }
+
+    fun recordRecentPlaylist(slug: String) {
+        if (slug.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) { prefs.recordRecentPlaylist(slug) }
     }
 
     fun setPlaylistPickerItem(item: PlayableItem?) {

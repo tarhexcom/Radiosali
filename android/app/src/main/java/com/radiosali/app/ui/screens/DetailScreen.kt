@@ -1,7 +1,7 @@
 package com.radiosali.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -16,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,10 +26,15 @@ import com.radiosali.app.data.remote.toPlayable
 import com.radiosali.app.domain.model.*
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.ui.components.ArtworkImage
+import com.radiosali.app.ui.components.CardMetrics
 import com.radiosali.app.ui.components.ChannelBannerCard
+import com.radiosali.app.ui.components.MediaSquareCard
+import com.radiosali.app.ui.components.RsCard
 import com.radiosali.app.ui.components.TrackRow
 import com.radiosali.app.ui.theme.RadiosaliColors
+import com.radiosali.app.ui.theme.radiosali
 import kotlinx.coroutines.async
+import androidx.compose.foundation.clickable
 
 @Composable
 fun DetailScreen(
@@ -41,6 +45,7 @@ fun DetailScreen(
     downloadingIds: Set<String>,
     onBack: () -> Unit,
     onPlayItem: (PlayableItem, List<PlayableItem>?) -> Unit,
+    onPlaylistPlayed: (String) -> Unit = {},
     onTogglePlay: () -> Unit,
     onToggleLike: (PlayableItem) -> Unit,
     onDownload: (PlayableItem) -> Unit,
@@ -48,6 +53,7 @@ fun DetailScreen(
     onOpenArtist: (String, String?) -> Unit,
     onOpenDetail: (DetailRoute) -> Unit
 ) {
+    val palette = MaterialTheme.radiosali
     var loading by remember(route) { mutableStateOf(true) }
     var title by remember(route) { mutableStateOf("") }
     var description by remember(route) { mutableStateOf<String?>(null) }
@@ -74,7 +80,13 @@ fun DetailScreen(
                     description = detail?.description
                     coverUrl = detail?.bannerUrl ?: route.channel?.bannerUrl
                     childPlaylists = detail?.children.orEmpty()
-                    items = tracks.map { it.toPlayable() }
+                    val playlistName = detail?.name ?: route.title
+                    items = tracks.map {
+                        it.toPlayable().copy(
+                            channelSlug = route.slug,
+                            channelName = playlistName
+                        )
+                    }
                 }
                 is DetailRoute.Artist -> {
                     val data = api.getArtistDetail(route.slug).data
@@ -122,7 +134,9 @@ fun DetailScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -133,49 +147,98 @@ fun DetailScreen(
     ) {
         item {
             TextButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "بازگشت")
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "بازگشت",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
                 Spacer(Modifier.width(6.dp))
-                Text("بازگشت", fontWeight = FontWeight.Bold)
+                Text(
+                    "بازگشت",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
 
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            RsCard(
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                ArtworkImage(
-                    url = coverUrl,
-                    contentDescription = title,
-                    modifier = Modifier.size(108.dp),
-                    shape = if (route is DetailRoute.Artist) CircleShape else RoundedCornerShape(22.dp)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2)
-                    if (!description.isNullOrBlank()) {
-                        Text(description!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (items.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onPlayItem(items.first(), items) },
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(containerColor = RadiosaliColors.MintPrimary)
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("پخش همه", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    val shuffled = items.shuffled()
-                                    onPlayItem(shuffled.first(), shuffled)
-                                },
-                                shape = CircleShape
-                            ) {
-                                Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("تصادفی", fontSize = 12.sp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    ArtworkImage(
+                        url = coverUrl,
+                        contentDescription = title,
+                        modifier = Modifier
+                            .size(104.dp)
+                            .border(
+                                1.dp,
+                                palette.cardBorder,
+                                if (route is DetailRoute.Artist) CircleShape else RoundedCornerShape(20.dp)
+                            ),
+                        shape = if (route is DetailRoute.Artist) CircleShape else RoundedCornerShape(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            title,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!description.isNullOrBlank()) {
+                            Text(
+                                description!!,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (items.isNotEmpty()) {
+                            Spacer(Modifier.height(2.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
+                                        onPlayItem(items.first(), items)
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RadiosaliColors.MintPrimary,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("پخش همه", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
+                                        val shuffled = items.shuffled()
+                                        onPlayItem(shuffled.first(), shuffled)
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = palette.inputBg,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("تصادفی", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
                             }
                         }
                     }
@@ -191,13 +254,27 @@ fun DetailScreen(
             }
         } else if (error != null) {
             item {
-                Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                RsCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        error!!,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
             }
         } else {
             if (childPlaylists.isNotEmpty()) {
-                item { Text("پلی‌لیست‌های زیرمجموعه", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
+                item {
+                    Text(
+                        "پلی‌لیست‌های زیرمجموعه",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 items(childPlaylists.chunked(2)) { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                         pair.forEach { child ->
                             ChannelBannerCard(
                                 channel = child,
@@ -212,7 +289,7 @@ fun DetailScreen(
 
             if (items.isNotEmpty()) {
                 item {
-                    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface) {
+                    RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp)) {
                             items.forEach { item ->
                                 TrackRow(
@@ -222,7 +299,14 @@ fun DetailScreen(
                                     isLiked = item.uid in likedIds,
                                     isDownloaded = item.uid in downloadedIds,
                                     isDownloading = item.uid in downloadingIds,
-                                    onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, items) },
+                                    onPlayClick = {
+                                        if (playerState.currentItem?.uid == item.uid) {
+                                            onTogglePlay()
+                                        } else {
+                                            if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
+                                            onPlayItem(item, items)
+                                        }
+                                    },
                                     onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
                                     onLikeClick = { onToggleLike(item) },
                                     onDownloadClick = { onDownload(item) },
@@ -235,29 +319,39 @@ fun DetailScreen(
             }
 
             if (albums.isNotEmpty()) {
-                item { Text("آلبوم‌ها و تک‌آهنگ‌ها", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
                 item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "آلبوم‌ها و تک‌آهنگ‌ها",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                         items(albums, key = { it.id }) { alb ->
-                            Column(
-                                modifier = Modifier
-                                    .width(128.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .clickable { onOpenDetail(DetailRoute.Album(alb.slug, alb.title)) }
-                                    .padding(8.dp)
-                            ) {
-                                ArtworkImage(alb.imageUrl, alb.title, Modifier.fillMaxWidth().aspectRatio(1f))
-                                Spacer(Modifier.height(6.dp))
-                                Text(alb.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                            MediaSquareCard(
+                                imageUrl = alb.imageUrl,
+                                title = alb.title,
+                                subtitle = "آلبوم",
+                                showPlayButton = true,
+                                onClick = { onOpenDetail(DetailRoute.Album(alb.slug, alb.title)) },
+                                modifier = Modifier.width(CardMetrics.MediaRailWidth)
+                            )
                         }
                     }
                 }
             }
 
             if (similarArtists.isNotEmpty()) {
-                item { Text("هنرمندان مشابه", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
+                item {
+                    Text(
+                        "هنرمندان مشابه",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(similarArtists.take(8), key = { it.id }) { art ->
@@ -267,9 +361,23 @@ fun DetailScreen(
                                     .width(82.dp)
                                     .clickable { onOpenDetail(DetailRoute.Artist(art.slug, art.name)) }
                             ) {
-                                ArtworkImage(art.imageUrl, art.name, Modifier.size(76.dp), CircleShape)
+                                ArtworkImage(
+                                    art.imageUrl,
+                                    art.name,
+                                    Modifier
+                                        .size(76.dp)
+                                        .border(1.dp, palette.cardBorder, CircleShape),
+                                    CircleShape
+                                )
                                 Spacer(Modifier.height(4.dp))
-                                Text(art.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    art.name,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

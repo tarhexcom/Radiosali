@@ -87,7 +87,10 @@ const RadioAppShell: React.FC = () => {
     currentItem,
     requestedArtist,
     clearRequestedArtist,
+    isNowPlayingOpen,
     setIsNowPlayingOpen,
+    playlistPickerItem,
+    setPlaylistPickerItem,
     setDefaultPolicySlug,
   } = usePlayer();
   const [activeTab, setActiveTab] = useState<AppTab>('home');
@@ -260,10 +263,135 @@ const RadioAppShell: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     setDetailStack((prev) => prev.slice(0, -1));
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Android / browser Back button navigation with priority stack:
+  // 1) Close NowPlayingSheet -> 2) Close PlaylistPickerModal -> 3) Pop detailStack -> 4) Return to Home tab
+  const backStateRef = React.useRef({
+    isNowPlayingOpen,
+    playlistPickerItem,
+    detailLen: detailStack.length,
+    activeTab,
+  });
+  backStateRef.current = {
+    isNowPlayingOpen,
+    playlistPickerItem,
+    detailLen: detailStack.length,
+    activeTab,
   };
+  const guardEntryPushedRef = React.useRef(false);
+
+  const performBackStep = useCallback((): { handled: boolean; stillDeep: boolean } => {
+    const s = backStateRef.current;
+    if (s.isNowPlayingOpen) {
+      setIsNowPlayingOpen(false);
+      return {
+        handled: true,
+        stillDeep: Boolean(s.playlistPickerItem) || s.detailLen > 0 || s.activeTab !== 'home',
+      };
+    }
+    if (s.playlistPickerItem) {
+      setPlaylistPickerItem(null);
+      return {
+        handled: true,
+        stillDeep: s.detailLen > 0 || s.activeTab !== 'home',
+      };
+    }
+    if (s.detailLen > 0) {
+      handleBack();
+      return {
+        handled: true,
+        stillDeep: s.detailLen - 1 > 0 || s.activeTab !== 'home',
+      };
+    }
+    if (s.activeTab !== 'home') {
+      setActiveTab('home');
+      setDetailStack([]);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return { handled: true, stillDeep: false };
+    }
+    return { handled: false, stillDeep: false };
+  }, [handleBack, setIsNowPlayingOpen, setPlaylistPickerItem]);
+
+  useEffect(() => {
+    const isDeep =
+      isNowPlayingOpen || Boolean(playlistPickerItem) || detailStack.length > 0 || activeTab !== 'home';
+    if (isDeep && !guardEntryPushedRef.current) {
+      try {
+        window.history.pushState({ radiosaliNav: true }, '');
+        guardEntryPushedRef.current = true;
+      } catch {
+        // ignore history API failures in restricted contexts
+      }
+    }
+  }, [activeTab, detailStack.length, isNowPlayingOpen, playlistPickerItem]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const { handled, stillDeep } = performBackStep();
+      if (handled && stillDeep) {
+        try {
+          window.history.pushState({ radiosaliNav: true }, '');
+          guardEntryPushedRef.current = true;
+        } catch {
+          guardEntryPushedRef.current = false;
+        }
+      } else {
+        guardEntryPushedRef.current = false;
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+
+    // Optional Capacitor App plugin backButton listener (no hard package dependency)
+    let capHandle: { remove?: () => void } | null = null;
+    try {
+      const win = window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            App?: {
+              addListener?: (
+                event: string,
+                cb: () => void
+              ) => Promise<{ remove?: () => void }> | { remove?: () => void };
+              exitApp?: () => void;
+            };
+          };
+        };
+      };
+      const capApp = win.Capacitor?.Plugins?.App;
+      if (capApp?.addListener) {
+        const res = capApp.addListener('backButton', () => {
+          const { handled } = performBackStep();
+          if (!handled && capApp.exitApp) {
+            capApp.exitApp();
+          }
+        });
+        if (res && typeof (res as Promise<{ remove?: () => void }>).then === 'function') {
+          (res as Promise<{ remove?: () => void }>)
+            .then((h) => {
+              capHandle = h;
+            })
+            .catch(() => {});
+        } else {
+          capHandle = res as { remove?: () => void };
+        }
+      }
+    } catch {
+      // ignore if Capacitor bridge is absent
+    }
+
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      try {
+        capHandle?.remove?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, [performBackStep]);
 
   useEffect(() => {
     if (!requestedArtist) return;
@@ -333,7 +461,7 @@ const RadioAppShell: React.FC = () => {
             className="flex items-center gap-3 cursor-pointer"
           >
             <img
-              src="/radiosali-logo.svg"
+              src="/radiosali-logo.png"
               alt="radiosali"
               className="w-9 h-9 object-contain rounded-xl shrink-0"
             />
@@ -406,7 +534,7 @@ const RadioAppShell: React.FC = () => {
         >
           {loading ? (
             <div className="py-28 flex flex-col items-center justify-center gap-3 text-sm font-medium text-[#9297A3] dark:text-zinc-400">
-              <img src="/radiosali-logo.svg" alt="radiosali" className="w-16 h-16 object-contain animate-pulse" />
+              <img src="/radiosali-logo.png" alt="radiosali" className="w-20 h-20 object-contain animate-pulse" />
               <span>{isFa ? 'در حال اتصال به radiosali...' : 'Connecting to radiosali...'}</span>
             </div>
           ) : loadError ? (

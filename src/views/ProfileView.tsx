@@ -3,7 +3,6 @@ import {
   ExternalLink,
   Globe,
   HardDrive,
-  Info,
   Moon,
   Radio,
   Sliders,
@@ -223,9 +222,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* About Radiosali */}
       <section className="rounded-3xl rs-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
-          <span className="w-10 h-10 rounded-2xl bg-[#E5F8F3] dark:bg-[#39C9AD]/18 text-[#39C9AD] flex items-center justify-center shrink-0">
-            <Info className="w-5 h-5" />
-          </span>
+          <img
+            src="/radiosali-logo.png"
+            alt="radiosali"
+            className="w-11 h-11 rounded-2xl object-contain bg-[#F7F8FA] dark:bg-zinc-800/80 p-1.5 shrink-0"
+          />
           <div>
             <h2 className="text-sm font-extrabold text-[#22242B] dark:text-zinc-100">
               {isFa ? 'درباره radiosali' : 'About radiosali'}

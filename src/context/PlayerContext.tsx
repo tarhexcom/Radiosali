@@ -41,6 +41,7 @@ interface PlayerContextValue {
   sleepSecondsLeft: number | null;
   likedItems: PlayableItem[];
   recentItems: PlayableItem[];
+  recentPlaylistSlugs: string[];
   downloads: OfflineDownloadItem[];
   userPlaylists: UserPlaylist[];
   playlistPickerItem: PlayableItem | null;
@@ -72,6 +73,7 @@ interface PlayerContextValue {
   toggleLike: (item: PlayableItem) => void;
   isLiked: (uid: string) => boolean;
   clearRecent: () => void;
+  recordRecentPlaylist: (slug: string) => void;
   clearError: () => void;
   downloadItem: (item: PlayableItem) => Promise<void>;
   cancelDownload: (uid: string) => void;
@@ -90,6 +92,7 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 const STORAGE_LIKED = 'radiosali_liked_v1';
 const STORAGE_RECENT = 'radiosali_recent_v1';
+const STORAGE_RECENT_PLAYLISTS = 'radiosali_recent_playlists_v1';
 const STORAGE_VOLUME = 'radiosali_vol_v2';
 const STORAGE_DOWNLOADS = 'radiosali_downloads_v1';
 const STORAGE_PLAYLISTS = 'radiosali_user_playlists_v1';
@@ -201,6 +204,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [recentItems, setRecentItems] = useState<PlayableItem[]>(() =>
     readStoredList<PlayableItem>(STORAGE_RECENT)
   );
+  const [recentPlaylistSlugs, setRecentPlaylistSlugs] = useState<string[]>(() =>
+    readStoredList<string>(STORAGE_RECENT_PLAYLISTS)
+  );
   const [downloads, setDownloads] = useState<OfflineDownloadItem[]>(() => {
     const stored = readStoredList<OfflineDownloadItem>(STORAGE_DOWNLOADS);
     // Reset any interrupted downloads from previous session to failed so user can retry
@@ -246,6 +252,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setRecentItems((prev) => {
       const next = [item, ...prev.filter((x) => x.uid !== item.uid)].slice(0, 30);
       writeStoredList(STORAGE_RECENT, next);
+      return next;
+    });
+  }, []);
+
+  const recordRecentPlaylist = useCallback((slug: string) => {
+    const clean = slug.trim();
+    if (!clean) return;
+    setRecentPlaylistSlugs((prev) => {
+      const next = [clean, ...prev.filter((s) => s !== clean)].slice(0, 20);
+      writeStoredList(STORAGE_RECENT_PLAYLISTS, next);
       return next;
     });
   }, []);
@@ -311,6 +327,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setDuration(item.kind === 'live' ? 0 : item.durationSeconds ?? 0);
       setIsBuffering(true);
       recordRecent(item);
+      if (item.kind !== 'ad' && item.kind !== 'live' && item.channelSlug) {
+        recordRecentPlaylist(item.channelSlug);
+      }
 
       const beginWithUrls = (urls: string[]) => {
         if (playTokenRef.current !== token) return;
@@ -391,7 +410,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       beginWithUrls(remoteUrls);
     },
-    [clearStallWatchdog, isMuted, playbackRate, recordRecent, revokeActiveBlob, volume]
+    [clearStallWatchdog, isMuted, playbackRate, recordRecent, recordRecentPlaylist, revokeActiveBlob, volume]
   );
 
   const isCentralBreakDue = useCallback((policy: CentralAdPolicy | null): boolean => {
@@ -1370,19 +1389,61 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.clearInterval(id);
   }, [sleepSecondsLeft]);
 
-  // OS Media Session API
+  // OS Media Session API (Bluetooth AVRCP, Car Stereos, Headphones & Lock Screen)
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentItem) return;
 
     const artUrl = currentItem.coverUrl || `${window.location.origin}${FALLBACK_ARTWORK}`;
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: currentItem.title,
-      artist: currentItem.artist,
-      album: currentItem.channelName || currentItem.subtitle || 'radiosali',
-      artwork: [{ src: artUrl, sizes: '512x512', type: 'image/jpeg' }],
-    });
+    const displayArtist =
+      currentItem.kind === 'podcast' || currentItem.kind === 'audiobook'
+        ? currentItem.channelName || currentItem.subtitle || currentItem.artist
+        : currentItem.artist;
+    const albumLabel = currentItem.channelName
+      ? `${currentItem.channelName} · radiosali`
+      : 'radiosali';
+    const artType = artUrl.toLowerCase().endsWith('.png')
+      ? 'image/png'
+      : artUrl.toLowerCase().endsWith('.webp')
+      ? 'image/webp'
+      : artUrl.toLowerCase().endsWith('.svg')
+      ? 'image/svg+xml'
+      : 'image/jpeg';
+
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentItem.title,
+        artist: displayArtist,
+        album: albumLabel,
+        artwork: [
+          { src: artUrl, sizes: '96x96', type: artType },
+          { src: artUrl, sizes: '128x128', type: artType },
+          { src: artUrl, sizes: '192x192', type: artType },
+          { src: artUrl, sizes: '256x256', type: artType },
+          { src: artUrl, sizes: '512x512', type: artType },
+        ],
+      });
+    } catch {
+      // ignore if MediaMetadata constructor fails
+    }
 
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+
+    if (
+      currentItem.kind !== 'live' &&
+      typeof navigator.mediaSession.setPositionState === 'function' &&
+      Number.isFinite(duration) &&
+      duration > 0
+    ) {
+      try {
+        navigator.mediaSession.setPositionState({
+          duration,
+          playbackRate: playbackRate || 1,
+          position: Math.max(0, Math.min(currentTime, duration)),
+        });
+      } catch {
+        // ignore invalid position state
+      }
+    }
 
     const setHandler = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
       try {
@@ -1392,8 +1453,28 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     };
 
-    setHandler('play', () => togglePlay());
-    setHandler('pause', () => togglePlay());
+    const handleStop = () => {
+      const audio = audioRef.current;
+      if (audio) {
+        audio.pause();
+        if (currentItem.kind !== 'live') {
+          try {
+            audio.currentTime = 0;
+          } catch {
+            // ignore
+          }
+        }
+      }
+      setIsPlaying(false);
+    };
+
+    setHandler('play', () => {
+      if (!isPlaying) togglePlay();
+    });
+    setHandler('pause', () => {
+      if (isPlaying) togglePlay();
+    });
+    setHandler('stop', handleStop);
     setHandler('nexttrack', currentItem.kind !== 'live' ? () => nextTrack() : null);
     setHandler('previoustrack', currentItem.kind !== 'live' ? () => prevTrack() : null);
     setHandler('seekbackward', currentItem.kind !== 'live' ? () => skipBy(-15) : null);
@@ -1406,7 +1487,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         : null
     );
-  }, [currentItem, isPlaying, nextTrack, prevTrack, seek, skipBy, togglePlay]);
+  }, [currentItem, isPlaying, duration, currentTime, playbackRate, nextTrack, prevTrack, seek, skipBy, togglePlay]);
 
   const value = useMemo<PlayerContextValue>(
     () => ({
@@ -1426,6 +1507,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sleepSecondsLeft,
       likedItems,
       recentItems,
+      recentPlaylistSlugs,
       downloads,
       userPlaylists,
       playlistPickerItem,
@@ -1457,6 +1539,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleLike,
       isLiked,
       clearRecent,
+      recordRecentPlaylist,
       clearError,
       downloadItem,
       cancelDownload,
@@ -1487,6 +1570,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sleepSecondsLeft,
       likedItems,
       recentItems,
+      recentPlaylistSlugs,
       downloads,
       userPlaylists,
       playlistPickerItem,
@@ -1515,6 +1599,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleLike,
       isLiked,
       clearRecent,
+      recordRecentPlaylist,
       clearError,
       downloadItem,
       cancelDownload,

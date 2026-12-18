@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronLeft, FolderKanban, Loader2, Pause, Play, Radio, Shuffle } from 'lucide-react';
+import { ChevronLeft, Clock3, FolderKanban, Loader2, Pause, Play, Radio, Shuffle } from 'lucide-react';
 import type { RadioChannel } from '../types/radio';
 import { formatPersianCount } from '../utils/lyrics';
 import { Artwork } from './Artwork';
@@ -391,6 +391,7 @@ interface ChannelBannerCardProps {
   channel: RadioChannel;
   onClick: () => void;
   isLive?: boolean;
+  isRecent?: boolean;
   isActive?: boolean;
   isPlaying?: boolean;
   isBuffering?: boolean;
@@ -402,6 +403,7 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
   channel,
   onClick,
   isLive = false,
+  isRecent = false,
   isActive = false,
   isPlaying = false,
   isBuffering = false,
@@ -417,7 +419,7 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
       <button
         type="button"
         onClick={onClick}
-        className={`group relative w-full text-right overflow-hidden rounded-3xl border transition-all cursor-pointer min-h-[192px] sm:min-h-[212px] flex items-end p-5 sm:p-6 bg-gradient-to-br ${theme.gradient} ${
+        className={`group relative w-full text-right overflow-hidden rounded-3xl border transition-all cursor-pointer h-[196px] sm:h-[212px] flex items-end p-5 sm:p-6 bg-gradient-to-br ${theme.gradient} ${
           isActive
             ? 'border-[#39C9AD] ring-2 ring-[#39C9AD]/35 shadow-lg'
             : 'border-black/10 dark:border-zinc-800/80 hover:border-[#39C9AD]/60'
@@ -504,7 +506,7 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
             onClick();
           }
         }}
-        className={`group relative overflow-hidden rounded-3xl border transition-all cursor-pointer min-h-[172px] flex flex-col justify-between p-5 bg-gradient-to-br ${theme.gradient} ${
+        className={`group relative w-full h-[172px] overflow-hidden rounded-3xl border transition-all cursor-pointer flex flex-col justify-between p-5 bg-gradient-to-br ${theme.gradient} ${
           isActive
             ? 'border-[#39C9AD] ring-2 ring-[#39C9AD]/40 shadow-lg shadow-[#39C9AD]/15'
             : 'border-white/10 hover:border-[#39C9AD]/50'
@@ -611,14 +613,14 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
     <button
       type="button"
       onClick={onClick}
-      className={`group text-right rounded-2xl overflow-hidden bg-white dark:bg-[#13161D] border transition-all cursor-pointer flex flex-col shadow-[0_4px_18px_rgba(34,36,43,0.04)] ${
+      className={`group w-full h-full text-right rounded-2xl overflow-hidden bg-white dark:bg-[#13161D] border transition-all cursor-pointer flex flex-col shadow-[0_4px_18px_rgba(34,36,43,0.04)] ${
         isActive
           ? 'border-[#39C9AD] ring-2 ring-[#39C9AD]/30'
           : 'border-[#EEEEF2] dark:border-zinc-800/80 hover:border-[#39C9AD]/50'
       }`}
     >
       {/* Bespoke 16:10 Visual Banner Header */}
-      <div className={`relative w-full aspect-[16/10] overflow-hidden bg-gradient-to-br ${theme.gradient}`}>
+      <div className={`relative w-full aspect-[16/10] shrink-0 overflow-hidden bg-gradient-to-br ${theme.gradient}`}>
         {hasRealArt && (
           <div className="absolute inset-0">
             <Artwork
@@ -659,19 +661,24 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
                   <Play className="w-4 h-4 fill-white" />
                 )}
               </span>
+            ) : isRecent ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#39C9AD]/90 text-white text-[10px] font-bold shrink-0">
+                <Clock3 className="w-3 h-3 shrink-0" />
+                <span>اخیر</span>
+              </span>
             ) : subCount > 0 ? (
               <FolderKanban className="w-4 h-4 text-white/80 shrink-0" />
             ) : null}
           </div>
 
-          <p className="text-sm sm:text-base font-extrabold text-white truncate drop-shadow-sm">
+          <p className="text-sm sm:text-[15px] leading-snug font-extrabold text-white truncate drop-shadow-sm">
             {channel.name}
           </p>
         </div>
       </div>
 
-      {/* Clean unboxed card footer metadata */}
-      <div className="p-3 flex items-center justify-between gap-2 text-xs text-[#9297A3] dark:text-zinc-400">
+      {/* Fixed-height card footer metadata so every playlist card shares the exact same height */}
+      <div className="h-[44px] px-3 flex items-center justify-between gap-2 text-xs text-[#9297A3] dark:text-zinc-400 shrink-0">
         <span className="truncate">
           {subCount > 0
             ? `مجموعه ${formatPersianCount(subCount)} پلی‌لیست`

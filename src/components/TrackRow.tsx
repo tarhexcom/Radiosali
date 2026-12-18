@@ -62,7 +62,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({ item, index, queue, onArtist
 
   return (
     <div
-      className={`group flex items-center gap-3 px-3 py-2 rounded-2xl transition-colors ${
+      className={`group h-[64px] min-h-[64px] flex items-center gap-3 px-3 rounded-2xl transition-colors ${
         isCurrent
           ? 'bg-[#E5F8F3] dark:bg-[#39C9AD]/14'
           : 'hover:bg-[#F7F8FA] dark:hover:bg-zinc-800/50'

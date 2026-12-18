@@ -296,15 +296,44 @@ class PlayerController(
         }
     }
 
+    private fun buildMediaMetadata(item: PlayableItem): MediaMetadata {
+        val displayArtist = when (item.kind) {
+            PlayableKind.PODCAST, PlayableKind.AUDIOBOOK ->
+                item.channelName?.takeIf { it.isNotBlank() }
+                    ?: item.subtitle?.takeIf { it.isNotBlank() }
+                    ?: item.artist
+            else -> item.artist
+        }
+        val albumLabel = item.channelName
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "$it · radiosali" }
+            ?: "radiosali"
+        val mediaType = when (item.kind) {
+            PlayableKind.PODCAST -> MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE
+            PlayableKind.AUDIOBOOK -> MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER
+            PlayableKind.LIVE -> MediaMetadata.MEDIA_TYPE_RADIO_STATION
+            else -> MediaMetadata.MEDIA_TYPE_MUSIC
+        }
+
+        return MediaMetadata.Builder()
+            .setTitle(item.title)
+            .setDisplayTitle(item.title)
+            .setArtist(displayArtist)
+            .setSubtitle("$displayArtist · radiosali")
+            .setAlbumTitle(albumLabel)
+            .setAlbumArtist("radiosali")
+            .setDescription("radiosali")
+            .setArtworkUri(item.coverUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .setMediaType(mediaType)
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+            .build()
+    }
+
     private fun playUrlDirect(item: PlayableItem, url: String) {
         scope.launch {
             val mc = ensureController() ?: return@launch
-            val metadata = MediaMetadata.Builder()
-                .setTitle(item.title)
-                .setArtist(item.artist)
-                .setAlbumTitle(item.channelName ?: item.subtitle ?: "radiosali")
-                .setArtworkUri(item.coverUrl?.let(Uri::parse))
-                .build()
+            val metadata = buildMediaMetadata(item)
 
             val mediaItem = MediaItem.Builder()
                 .setMediaId(item.uid)
@@ -313,6 +342,7 @@ class PlayerController(
                 .build()
 
             mc.setMediaItem(mediaItem)
+            mc.setPlaylistMetadata(metadata)
             mc.setPlaybackSpeed(if (item.kind == PlayableKind.LIVE) 1f else _state.value.playbackSpeed)
             mc.prepare()
             mc.play()
@@ -341,13 +371,18 @@ class PlayerController(
                         res.item?.meta?.let { meta ->
                             val cur = _state.value.currentItem ?: return@let
                             if (cur.channelSlug == slug) {
-                                _state.value = _state.value.copy(
-                                    currentItem = cur.copy(
-                                        title = meta.nowPlayingTitle?.takeIf { it.isNotBlank() } ?: cur.title,
-                                        artist = meta.nowPlayingArtist?.takeIf { it.isNotBlank() } ?: cur.artist,
-                                        coverUrl = meta.coverUrl?.takeIf { it.isNotBlank() } ?: cur.coverUrl
-                                    )
+                                val updated = cur.copy(
+                                    title = meta.nowPlayingTitle?.takeIf { it.isNotBlank() } ?: cur.title,
+                                    artist = meta.nowPlayingArtist?.takeIf { it.isNotBlank() } ?: cur.artist,
+                                    coverUrl = meta.coverUrl?.takeIf { it.isNotBlank() } ?: cur.coverUrl
                                 )
+                                val changed = updated.title != cur.title ||
+                                    updated.artist != cur.artist ||
+                                    updated.coverUrl != cur.coverUrl
+                                _state.value = _state.value.copy(currentItem = updated)
+                                if (changed) {
+                                    controller?.setPlaylistMetadata(buildMediaMetadata(updated))
+                                }
                             }
                         }
                     }

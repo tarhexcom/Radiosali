@@ -35,7 +35,114 @@ import com.radiosali.app.data.remote.toPlayable
 import com.radiosali.app.domain.model.*
 import com.radiosali.app.domain.util.LyricsParser
 import com.radiosali.app.ui.theme.RadiosaliColors
+import com.radiosali.app.ui.theme.radiosali
 import kotlin.math.abs
+
+/**
+ * Single unified sizing & spacing rules for all cards across radiosali (Android Native):
+ * - Playlist/Channel banner cards: 16:10 header + fixed 42dp footer, 12dp grid/rail gap
+ * - Square media cards (Albums, Recently Played, Podcasts, Audiobooks): 12dp padding, 1:1 art, fixed 42dp two-line footer
+ * - Track/Music rows: fixed 68dp height
+ */
+object CardMetrics {
+    val GridGap = 12.dp
+    val PlaylistRailWidth = 248.dp
+    val MediaRailWidth = 148.dp
+    val CardRadius = 18.dp
+    val ArtRadius = 12.dp
+    val CardPadding = 12.dp
+    val CompactFooterHeight = 42.dp
+    val MediaFooterHeight = 42.dp
+    val SpotlightHeight = 176.dp
+    val WideHeight = 160.dp
+    val TrackRowHeight = 68.dp
+}
+
+/**
+ * Unified square media card used for Albums, Recently Played, Podcasts, and Audiobooks everywhere.
+ */
+@Composable
+fun MediaSquareCard(
+    imageUrl: String?,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isActive: Boolean = false,
+    isPlaying: Boolean = false,
+    showPlayButton: Boolean = false,
+    subtitleColor: Color? = null
+) {
+    val palette = MaterialTheme.radiosali
+    RsCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(CardMetrics.CardRadius),
+        borderColor = if (isActive) RadiosaliColors.MintPrimary else palette.cardBorder,
+        onClick = onClick
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(CardMetrics.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+            ) {
+                ArtworkImage(
+                    url = imageUrl,
+                    contentDescription = title,
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(CardMetrics.ArtRadius)
+                )
+                if (showPlayButton) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .size(30.dp)
+                            .shadow(4.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(RadiosaliColors.MintPrimary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isActive && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(CardMetrics.MediaFooterHeight),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = subtitleColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (subtitleColor != null) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
 
 /**
  * Matches `.rs-card` from the web app: floating white/dark surface, crisp 1dp border, soft shadow.
@@ -44,20 +151,22 @@ import kotlin.math.abs
 fun RsCard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(20.dp),
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    borderColor: Color = MaterialTheme.radiosali.cardBorder,
     elevation: Dp = 4.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val palette = MaterialTheme.radiosali
+    val effectiveElevation = if (palette.isDark) elevation.coerceAtLeast(6.dp) else elevation
     val baseMod = modifier
         .shadow(
-            elevation = elevation,
+            elevation = effectiveElevation,
             shape = shape,
-            ambientColor = Color(0xFF22242B).copy(alpha = 0.08f),
-            spotColor = Color(0xFF22242B).copy(alpha = 0.08f)
+            ambientColor = palette.cardShadow,
+            spotColor = palette.cardShadow
         )
         .clip(shape)
-        .background(MaterialTheme.colorScheme.surface)
+        .background(palette.cardBg)
         .border(1.dp, borderColor, shape)
         .let { if (onClick != null) it.clickable { onClick() } else it }
 
@@ -104,15 +213,13 @@ fun ArtworkImage(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(16.dp)
 ) {
+    val palette = MaterialTheme.radiosali
     Box(
         modifier = modifier
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    listOf(
-                        RadiosaliColors.SoftMint,
-                        RadiosaliColors.LightPurple
-                    )
+                    listOf(palette.artworkStart, palette.artworkEnd)
                 )
             ),
         contentAlignment = Alignment.Center
@@ -120,7 +227,7 @@ fun ArtworkImage(
         Icon(
             imageVector = Icons.Rounded.MusicNote,
             contentDescription = null,
-            tint = RadiosaliColors.MintDark.copy(alpha = 0.55f),
+            tint = palette.mintText.copy(alpha = if (palette.isDark) 0.45f else 0.38f),
             modifier = Modifier.size(28.dp)
         )
         if (!url.isNullOrBlank()) {
@@ -152,11 +259,12 @@ fun TopSearchHeader(
     onSubmitFullSearch: (String) -> Unit
 ) {
     var dropdownOpen by remember { mutableStateOf(false) }
+    val palette = MaterialTheme.radiosali
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+            .background(palette.headerBg.copy(alpha = 0.96f))
             .statusBarsPadding()
     ) {
         Column(
@@ -212,13 +320,13 @@ fun TopSearchHeader(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .background(palette.mintSoftBg)
                             .border(1.dp, RadiosaliColors.MintPrimary.copy(alpha = 0.30f), CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Person,
                             contentDescription = "پروفایل کاربری",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            tint = palette.mintText,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -271,10 +379,15 @@ fun TopSearchHeader(
                 singleLine = true,
                 shape = CircleShape,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedContainerColor = palette.cardBg,
+                    unfocusedContainerColor = palette.inputBg,
                     focusedBorderColor = RadiosaliColors.MintPrimary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    unfocusedBorderColor = palette.cardBorder,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    cursorColor = RadiosaliColors.MintPrimary,
+                    focusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -299,7 +412,7 @@ fun TopSearchHeader(
                         if (artists.isNotEmpty()) {
                             Text(
                                 text = "خوانندگان مرتبط",
-                                color = RadiosaliColors.MintDark,
+                                color = palette.mintText,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -344,7 +457,7 @@ fun TopSearchHeader(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Text(
                                 text = "موزیک‌های مرتبط",
-                                color = RadiosaliColors.PurpleAccent,
+                                color = palette.purpleText,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -385,7 +498,7 @@ fun TopSearchHeader(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Text(
                                 text = "پادکست‌ها و کتاب‌های صوتی",
-                                color = RadiosaliColors.MintDark,
+                                color = palette.mintText,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -405,7 +518,7 @@ fun TopSearchHeader(
                                 ) {
                                     ArtworkImage(pod.coverUrl ?: pod.image, pod.title, Modifier.size(36.dp), RoundedCornerShape(10.dp))
                                     Text(pod.title, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text("پادکست", fontSize = 11.sp, color = RadiosaliColors.PurpleAccent, fontWeight = FontWeight.Bold)
+                                    Text("پادکست", fontSize = 11.sp, color = palette.purpleText, fontWeight = FontWeight.Bold)
                                 }
                             }
                             audiobooks.take(2).forEach { book ->
@@ -632,6 +745,7 @@ private fun resolveChannelPalette(channel: RadioChannel): ChannelPalette {
 fun ChannelBannerCard(
     channel: RadioChannel,
     isLive: Boolean = false,
+    isRecent: Boolean = false,
     isActive: Boolean = false,
     isPlaying: Boolean = false,
     isBuffering: Boolean = false,
@@ -642,13 +756,13 @@ fun ChannelBannerCard(
     val palette = remember(channel.slug, channel.name) { resolveChannelPalette(channel) }
     val bgBrush = Brush.linearGradient(listOf(palette.c1, palette.c2, palette.c3))
     val subCount = channel.childrenCount.takeIf { it > 0 } ?: (channel.children?.size ?: 0)
-    val borderCol = if (isActive) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.outlineVariant
+    val borderCol = if (isActive) RadiosaliColors.MintPrimary else MaterialTheme.radiosali.cardBorder
 
     if (layout == "spotlight") {
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .heightIn(min = 168.dp)
+                .height(CardMetrics.SpotlightHeight)
                 .shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(0.10f))
                 .clip(RoundedCornerShape(24.dp))
                 .background(bgBrush)
@@ -712,7 +826,7 @@ fun ChannelBannerCard(
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .heightIn(min = 152.dp)
+                .height(CardMetrics.WideHeight)
                 .shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(0.12f))
                 .clip(RoundedCornerShape(24.dp))
                 .background(bgBrush)
@@ -890,6 +1004,20 @@ fun ChannelBannerCard(
                                 )
                             }
                         }
+                    } else if (isRecent) {
+                        Surface(
+                            shape = CircleShape,
+                            color = RadiosaliColors.MintPrimary.copy(alpha = 0.92f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                Icon(Icons.Rounded.Schedule, null, tint = Color.White, modifier = Modifier.size(11.dp))
+                                Text("اخیر", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     } else if (subCount > 0) {
                         Icon(Icons.Rounded.FolderCopy, null, tint = Color.White.copy(0.82f), modifier = Modifier.size(16.dp))
                     }
@@ -907,7 +1035,8 @@ fun ChannelBannerCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .height(CardMetrics.CompactFooterHeight)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -942,16 +1071,18 @@ fun TrackRow(
     onDownloadClick: () -> Unit,
     onAddPlaylistClick: () -> Unit
 ) {
+    val uiPalette = MaterialTheme.radiosali
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(CardMetrics.TrackRowHeight)
             .clip(RoundedCornerShape(16.dp))
             .background(
-                if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                if (isCurrent) uiPalette.mintSoftBg
                 else Color.Transparent
             )
             .clickable { onPlayClick() }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -972,7 +1103,7 @@ fun TrackRow(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF22242B).copy(alpha = 0.45f)),
+                        .background(Color(0xFF22242B).copy(alpha = 0.50f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -992,7 +1123,7 @@ fun TrackRow(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (isCurrent) RadiosaliColors.MintDark else MaterialTheme.colorScheme.onSurface
+                color = if (isCurrent) uiPalette.mintText else MaterialTheme.colorScheme.onSurface
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -1004,8 +1135,15 @@ fun TrackRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (item.kind == PlayableKind.TRACK) Modifier.clickable { onArtistClick() } else Modifier
                 )
+                item.durationSeconds?.takeIf { it > 0 }?.let { dur ->
+                    Text(
+                        text = "· ${LyricsParser.formatDuration(dur)}",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    )
+                }
                 if (isDownloaded) {
-                    Text("· آفلاین", fontSize = 10.sp, color = RadiosaliColors.MintPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("· آفلاین", fontSize = 10.sp, color = uiPalette.mintText, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1017,13 +1155,13 @@ fun TrackRow(
                 .size(40.dp)
                 .clip(CircleShape)
                 .background(
-                    if (isCurrent) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.primaryContainer
+                    if (isCurrent) RadiosaliColors.MintPrimary else uiPalette.mintSoftBg
                 )
         ) {
             Icon(
                 imageVector = if (isCurrent && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isCurrent && isPlaying) "توقف" else "پخش",
-                tint = if (isCurrent) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+                tint = if (isCurrent) Color.White else uiPalette.mintText,
                 modifier = Modifier.size(19.dp)
             )
         }

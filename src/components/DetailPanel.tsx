@@ -17,6 +17,7 @@ import type { DetailView, PlayableItem, RadioAlbum, RadioArtist, RadioChannel } 
 import { formatPersianCount } from '../utils/lyrics';
 import { Artwork } from './Artwork';
 import { ChannelBannerCard, ChannelBannerHero } from './ChannelBanner';
+import { MEDIA_GRID_CLASS, MediaCard, PLAYLIST_GRID_CLASS } from './MediaCard';
 import { TrackRow } from './TrackRow';
 
 interface DetailPanelProps {
@@ -26,7 +27,7 @@ interface DetailPanelProps {
 }
 
 export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpenDetail }) => {
-  const { playItem } = usePlayer();
+  const { playItem, recordRecentPlaylist } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +80,13 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
           setDescription(data.channel.description || null);
           setCoverUrl(data.channel.banner_url || null);
           setMosaic(data.channel.banner_covers);
-          setItems(data.tracks.map(trackToPlayable));
+          setItems(
+            data.tracks.map((tr) => ({
+              ...trackToPlayable(tr),
+              channelSlug: data.channel.slug || detail.slug,
+              channelName: data.channel.name || detail.title,
+            }))
+          );
         } else if (detail.type === 'artist') {
           const data = await fetchArtistDetail(detail.slug);
           if (!active) return;
@@ -195,12 +202,14 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
 
   const handlePlayAll = () => {
     if (items.length > 0) {
+      if (detail.type === 'playlist') recordRecentPlaylist(detail.slug);
       playItem(items[0], items);
     }
   };
 
   const handleShufflePlay = () => {
     if (items.length === 0) return;
+    if (detail.type === 'playlist') recordRecentPlaylist(detail.slug);
     const shuffled = [...items].sort(() => Math.random() - 0.5);
     playItem(shuffled[0], shuffled);
   };
@@ -315,7 +324,7 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              <div className={PLAYLIST_GRID_CLASS}>
                 {childPlaylists.map((child) => (
                   <ChannelBannerCard
                     key={child.id}
@@ -381,33 +390,24 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
               <h2 className="text-lg font-extrabold text-[#22242B] dark:text-zinc-100">
                 آلبوم‌ها و تک‌آهنگ‌ها ({formatPersianCount(albums.length)})
               </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              <div className={MEDIA_GRID_CLASS}>
                 {albums.map((alb) => (
-                  <button
+                  <MediaCard
                     key={alb.id}
-                    type="button"
-                    onClick={() =>
-                      onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
-                    }
-                    className="group text-right rounded-2xl p-3 rs-card hover:border-[#39C9AD]/50 transition-all cursor-pointer"
-                  >
-                    <Artwork
-                      src={alb.image_url}
-                      alt={alb.title}
-                      className="w-full aspect-square mb-2.5 group-hover:scale-[1.03] transition-transform"
-                      rounded="rounded-xl"
-                    />
-                    <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                      {alb.title}
-                    </p>
-                    <p className="text-xs text-[#9297A3] mt-0.5 truncate">
-                      {alb.is_single
+                    image={alb.image_url}
+                    title={alb.title}
+                    subtitle={
+                      alb.is_single
                         ? 'تک‌آهنگ'
                         : alb.tracks_count
                         ? `${formatPersianCount(alb.tracks_count)} قطعه`
-                        : 'آلبوم'}
-                    </p>
-                  </button>
+                        : 'آلبوم'
+                    }
+                    showPlayButton
+                    onClick={() =>
+                      onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
+                    }
+                  />
                 ))}
               </div>
             </section>
