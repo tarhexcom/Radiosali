@@ -55,8 +55,8 @@ jobs:
         shell: bash
         run: |
           STORE_PASS="$(openssl rand -hex 24)"
-          KEY_PASS="$(openssl rand -hex 24)"
-          keytool -genkeypair -v -keystore radiosali-release.jks -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias radiosali -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Radiosali, OU=Mobile, O=Saleh Bazar, L=Tehran, C=IR"
+          KEY_PASS="$STORE_PASS"
+          keytool -genkeypair -v -storetype JKS -keystore radiosali-release.jks -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias radiosali -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Radiosali, OU=Mobile, O=Saleh Bazar, L=Tehran, C=IR"
           {
             echo "RADIOSALI_STORE_PASSWORD=$STORE_PASS"
             echo "RADIOSALI_KEY_PASSWORD=$KEY_PASS"
