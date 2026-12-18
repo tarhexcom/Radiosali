@@ -12,16 +12,16 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['assets/aistudio/radio-logo_d8006a35.webp', 'icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'رادیو صالح‌بازار',
-          short_name: 'رادیوسالی',
-          description: 'اپلیکیشن رسمی رادیو آنلاین صالح‌بازار — پخش زنده، موسیقی، پلی‌لیست، پادکست و کتاب صوتی.',
+          name: 'radiosali',
+          short_name: 'radiosali',
+          description: 'اپلیکیشن radiosali — پخش زنده، موسیقی، پلی‌لیست، پادکست و کتاب صوتی.',
           lang: 'fa',
           dir: 'rtl',
-          theme_color: '#0B0D11',
-          background_color: '#0B0D11',
+          theme_color: '#FFFFFF',
+          background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
@@ -48,7 +48,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {

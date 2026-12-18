@@ -1,6 +1,26 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { FALLBACK_ARTWORK, fetchChannelNow } from '../services/radioApi';
-import type { PlayableItem, RadioChannel } from '../types/radio';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, createContext } from 'react';
+import {
+  clearOfflineCache,
+  deleteFromOfflineCache,
+  getOfflineAudioObjectUrl,
+  saveBlobToOfflineCache,
+} from '../services/offlineCache';
+import {
+  FALLBACK_ARTWORK,
+  fetchAdBreak,
+  fetchAdPolicy,
+  fetchChannelNow,
+  fetchTrackLyricsFallback,
+  reportAdComplete,
+  reportAdQuartile,
+} from '../services/radioApi';
+import type {
+  CentralAdPolicy,
+  OfflineDownloadItem,
+  PlayableItem,
+  RadioChannel,
+  UserPlaylist,
+} from '../types/radio';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -21,8 +41,19 @@ interface PlayerContextValue {
   sleepSecondsLeft: number | null;
   likedItems: PlayableItem[];
   recentItems: PlayableItem[];
+  downloads: OfflineDownloadItem[];
+  userPlaylists: UserPlaylist[];
+  playlistPickerItem: PlayableItem | null;
   isNowPlayingOpen: boolean;
+  lyricsLoading: boolean;
+  adPolicy: CentralAdPolicy | null;
+  isAdLocked: boolean;
+  requestedArtist: { name: string; slug?: string | null } | null;
   setIsNowPlayingOpen: (open: boolean) => void;
+  setPlaylistPickerItem: (item: PlayableItem | null) => void;
+  setDefaultPolicySlug: (slug: string) => void;
+  openArtistProfile: (name: string, slug?: string | null) => void;
+  clearRequestedArtist: () => void;
   playItem: (item: PlayableItem, newQueue?: PlayableItem[]) => void;
   playLiveChannel: (channel: RadioChannel) => Promise<void>;
   togglePlay: () => void;
@@ -42,15 +73,31 @@ interface PlayerContextValue {
   isLiked: (uid: string) => boolean;
   clearRecent: () => void;
   clearError: () => void;
+  downloadItem: (item: PlayableItem) => Promise<void>;
+  cancelDownload: (uid: string) => void;
+  removeDownload: (uid: string) => Promise<void>;
+  clearAllDownloads: () => Promise<void>;
+  getDownloadRecord: (uid: string) => OfflineDownloadItem | undefined;
+  createUserPlaylist: (name: string, initialItem?: PlayableItem) => string;
+  renameUserPlaylist: (id: string, name: string) => void;
+  deleteUserPlaylist: (id: string) => void;
+  addTrackToUserPlaylist: (playlistId: string, item: PlayableItem) => void;
+  removeTrackFromUserPlaylist: (playlistId: string, uid: string) => void;
+  moveTrackInUserPlaylist: (playlistId: string, fromIdx: number, toIdx: number) => void;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 const STORAGE_LIKED = 'radiosali_liked_v1';
 const STORAGE_RECENT = 'radiosali_recent_v1';
-const STORAGE_VOLUME = 'radiosali_volume_v1';
+const STORAGE_VOLUME = 'radiosali_vol_v2';
+const STORAGE_DOWNLOADS = 'radiosali_downloads_v1';
+const STORAGE_PLAYLISTS = 'radiosali_user_playlists_v1';
 
-function readStoredList(key: string): PlayableItem[] {
+const SILENT_WAV_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+function readStoredList<T>(key: string): T[] {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return [];
@@ -61,11 +108,24 @@ function readStoredList(key: string): PlayableItem[] {
   }
 }
 
+function writeStoredList<T>(key: string, items: T[]): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function getCandidateUrls(item: PlayableItem): string[] {
   const candidates: string[] = [];
-  if (item.url) candidates.push(item.url);
-  if (item.directUrl && !candidates.includes(item.directUrl)) {
-    candidates.push(item.directUrl);
+  if (item.kind === 'live') {
+    if (item.directUrl) candidates.push(item.directUrl);
+    if (item.url && !candidates.includes(item.url)) candidates.push(item.url);
+  } else {
+    if (item.url) candidates.push(item.url);
+    if (item.directUrl && !candidates.includes(item.directUrl)) {
+      candidates.push(item.directUrl);
+    }
   }
   if (item.mirrors) {
     for (const m of item.mirrors) {
@@ -80,6 +140,27 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const candidatesRef = useRef<string[]>([]);
   const candidateIdxRef = useRef<number>(0);
   const playTokenRef = useRef<number>(0);
+  const isUnlockingRef = useRef<boolean>(false);
+  const stallTimerRef = useRef<number | null>(null);
+  const activeObjectUrlRef = useRef<string | null>(null);
+  const downloadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const defaultPolicySlugRef = useRef<string>('');
+  const adPolicyRef = useRef<CentralAdPolicy | null>(null);
+  const tracksSinceAdRef = useRef<{ any: number; voleh: number; commercial: number }>({
+    any: 0,
+    voleh: 0,
+    commercial: 0,
+  });
+  const lastAdAtMsRef = useRef<number>(0);
+  const adQuartilesRef = useRef<Record<number, boolean>>({});
+  const liveBreakTimerRef = useRef<number | null>(null);
+  const adUnlockTimerRef = useRef<number | null>(null);
+  const pendingAfterAdRef = useRef<
+    | { type: 'direct'; item: PlayableItem }
+    | { type: 'queueIndex'; index: number }
+    | { type: 'live'; item: PlayableItem }
+    | null
+  >(null);
 
   const [queue, setQueue] = useState<PlayableItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
@@ -92,7 +173,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [volume, setVolumeState] = useState<number>(() => {
     try {
-      const v = Number(localStorage.getItem(STORAGE_VOLUME));
+      const raw = localStorage.getItem(STORAGE_VOLUME);
+      if (raw === null || raw === '') return 0.85;
+      const v = Number(raw);
       return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.85;
     } catch {
       return 0.85;
@@ -104,9 +187,32 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const [sleepSecondsLeft, setSleepSecondsLeft] = useState<number | null>(null);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
+  const [playlistPickerItem, setPlaylistPickerItem] = useState<PlayableItem | null>(null);
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [adPolicy, setAdPolicy] = useState<CentralAdPolicy | null>(null);
+  const [requestedArtist, setRequestedArtist] = useState<{
+    name: string;
+    slug?: string | null;
+  } | null>(null);
 
-  const [likedItems, setLikedItems] = useState<PlayableItem[]>(() => readStoredList(STORAGE_LIKED));
-  const [recentItems, setRecentItems] = useState<PlayableItem[]>(() => readStoredList(STORAGE_RECENT));
+  const [likedItems, setLikedItems] = useState<PlayableItem[]>(() =>
+    readStoredList<PlayableItem>(STORAGE_LIKED)
+  );
+  const [recentItems, setRecentItems] = useState<PlayableItem[]>(() =>
+    readStoredList<PlayableItem>(STORAGE_RECENT)
+  );
+  const [downloads, setDownloads] = useState<OfflineDownloadItem[]>(() => {
+    const stored = readStoredList<OfflineDownloadItem>(STORAGE_DOWNLOADS);
+    // Reset any interrupted downloads from previous session to failed so user can retry
+    return stored.map((d) =>
+      d.status === 'downloading'
+        ? { ...d, status: 'failed', error: 'دانلود در نشست قبلی متوقف شد.' }
+        : d
+    );
+  });
+  const [userPlaylists, setUserPlaylists] = useState<UserPlaylist[]>(() =>
+    readStoredList<UserPlaylist>(STORAGE_PLAYLISTS)
+  );
 
   const queueRef = useRef(queue);
   queueRef.current = queue;
@@ -118,24 +224,72 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   repeatRef.current = repeatMode;
   const currentItemRef = useRef(currentItem);
   currentItemRef.current = currentItem;
+  const downloadsRef = useRef(downloads);
+  downloadsRef.current = downloads;
 
-  // Ensure singleton audio element
   if (!audioRef.current && typeof Audio !== 'undefined') {
     const a = new Audio();
     a.preload = 'auto';
     audioRef.current = a;
   }
 
+  const persistDownloads = useCallback((next: OfflineDownloadItem[]) => {
+    writeStoredList(STORAGE_DOWNLOADS, next);
+  }, []);
+
+  const persistPlaylists = useCallback((next: UserPlaylist[]) => {
+    writeStoredList(STORAGE_PLAYLISTS, next);
+  }, []);
+
   const recordRecent = useCallback((item: PlayableItem) => {
+    if (item.kind === 'ad') return;
     setRecentItems((prev) => {
       const next = [item, ...prev.filter((x) => x.uid !== item.uid)].slice(0, 30);
-      try {
-        localStorage.setItem(STORAGE_RECENT, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
+      writeStoredList(STORAGE_RECENT, next);
       return next;
     });
+  }, []);
+
+  const clearStallWatchdog = useCallback(() => {
+    if (stallTimerRef.current !== null) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+  }, []);
+
+  const clearAdTimers = useCallback(() => {
+    if (liveBreakTimerRef.current !== null) {
+      window.clearTimeout(liveBreakTimerRef.current);
+      liveBreakTimerRef.current = null;
+    }
+    if (adUnlockTimerRef.current !== null) {
+      window.clearTimeout(adUnlockTimerRef.current);
+      adUnlockTimerRef.current = null;
+    }
+  }, []);
+
+  const updateAdPolicyState = useCallback((next: CentralAdPolicy | null) => {
+    if (!next) return;
+    adPolicyRef.current = next;
+    setAdPolicy(next);
+  }, []);
+
+  const setDefaultPolicySlug = useCallback(
+    (slug: string) => {
+      if (!slug || defaultPolicySlugRef.current === slug) return;
+      defaultPolicySlugRef.current = slug;
+      fetchAdPolicy(slug).then((pol) => {
+        if (pol) updateAdPolicyState(pol);
+      });
+    },
+    [updateAdPolicyState]
+  );
+
+  const revokeActiveBlob = useCallback(() => {
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
+    }
   }, []);
 
   const startPlayback = useCallback(
@@ -143,10 +297,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const audio = audioRef.current;
       if (!audio) return;
 
+      clearStallWatchdog();
+      revokeActiveBlob();
+      isUnlockingRef.current = false;
+      adQuartilesRef.current = {};
+
       const token = ++playTokenRef.current;
-      const urls = getCandidateUrls(item);
-      candidatesRef.current = urls;
-      candidateIdxRef.current = 0;
+      const remoteUrls = getCandidateUrls(item);
 
       setCurrentItem(item);
       setErrorMessage(null);
@@ -155,41 +312,212 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setIsBuffering(true);
       recordRecent(item);
 
-      if (urls.length === 0) {
-        setIsBuffering(false);
-        setIsPlaying(false);
-        setErrorMessage('لینک پخش صوتی برای این مورد یافت نشد.');
+      const beginWithUrls = (urls: string[]) => {
+        if (playTokenRef.current !== token) return;
+        candidatesRef.current = urls;
+        candidateIdxRef.current = 0;
+
+        if (urls.length === 0) {
+          setIsBuffering(false);
+          setIsPlaying(false);
+          setErrorMessage('لینک پخش صوتی برای این مورد یافت نشد.');
+          return;
+        }
+
+        const tryCandidate = (idx: number) => {
+          if (playTokenRef.current !== token) return;
+          candidateIdxRef.current = idx;
+          audio.pause();
+          audio.muted = isMuted;
+          audio.volume = isMuted ? 0 : volume;
+          audio.src = urls[idx];
+          audio.playbackRate = item.kind === 'live' ? 1 : playbackRate;
+
+          clearStallWatchdog();
+          if (idx + 1 < urls.length) {
+            stallTimerRef.current = window.setTimeout(() => {
+              if (playTokenRef.current === token && audio.readyState < 3 && !audio.paused) {
+                tryCandidate(idx + 1);
+              }
+            }, 6500);
+          }
+
+          audio
+            .play()
+            .then(() => {
+              if (playTokenRef.current !== token) return;
+              clearStallWatchdog();
+              setIsPlaying(true);
+              setIsBuffering(false);
+            })
+            .catch((err) => {
+              if (playTokenRef.current !== token) return;
+              clearStallWatchdog();
+              if (err?.name === 'AbortError') return;
+              if (err?.name === 'NotAllowedError') {
+                setIsBuffering(false);
+                setIsPlaying(false);
+                setErrorMessage('برای شروع پخش، دوباره دکمه پخش را لمس کنید.');
+              } else if (idx + 1 < urls.length) {
+                tryCandidate(idx + 1);
+              }
+            });
+        };
+
+        tryCandidate(0);
+      };
+
+      // Check offline cache first for instant / offline playback
+      if (item.kind !== 'live') {
+        const downloaded = downloadsRef.current.some(
+          (d) => d.uid === item.uid && d.status === 'completed'
+        );
+        if (downloaded) {
+          getOfflineAudioObjectUrl(item.uid).then((blobUrl) => {
+            if (playTokenRef.current !== token) {
+              if (blobUrl) URL.revokeObjectURL(blobUrl);
+              return;
+            }
+            if (blobUrl) {
+              activeObjectUrlRef.current = blobUrl;
+              beginWithUrls([blobUrl, ...remoteUrls]);
+            } else {
+              beginWithUrls(remoteUrls);
+            }
+          });
+          return;
+        }
+      }
+
+      beginWithUrls(remoteUrls);
+    },
+    [clearStallWatchdog, isMuted, playbackRate, recordRecent, revokeActiveBlob, volume]
+  );
+
+  const isCentralBreakDue = useCallback((policy: CentralAdPolicy | null): boolean => {
+    if (!policy || policy.enabled === false || policy.ads_disabled) return false;
+    const counts = tracksSinceAdRef.current;
+    const schedules = policy.schedules || [];
+    for (const sch of schedules) {
+      if (!sch || sch.enabled === false) continue;
+      const n = Number(sch.every_n_tracks) || 0;
+      if (n <= 0) continue;
+      const key: 'any' | 'voleh' | 'commercial' =
+        sch.kind === 'commercial' ? 'commercial' : sch.kind === 'voleh' ? 'voleh' : 'any';
+      const since = Number(counts[key]) || Number(counts.any) || 0;
+      if (since >= n) return true;
+    }
+    const everyN = Number(policy.every_n_tracks) || 0;
+    if (everyN > 0 && counts.any >= everyN) return true;
+
+    const everyM = Number(policy.every_m_minutes) || 0;
+    if (everyM > 0 && lastAdAtMsRef.current > 0) {
+      if (Date.now() - lastAdAtMsRef.current >= everyM * 60_000) return true;
+    }
+    return false;
+  }, []);
+
+  const resetAdCounters = useCallback(() => {
+    tracksSinceAdRef.current = { any: 0, voleh: 0, commercial: 0 };
+    lastAdAtMsRef.current = Date.now();
+  }, []);
+
+  const bumpAdCounters = useCallback(() => {
+    tracksSinceAdRef.current = {
+      any: tracksSinceAdRef.current.any + 1,
+      voleh: tracksSinceAdRef.current.voleh + 1,
+      commercial: tracksSinceAdRef.current.commercial + 1,
+    };
+  }, []);
+
+  const resumePendingAfterAd = useCallback(() => {
+    clearAdTimers();
+    const pending = pendingAfterAdRef.current;
+    pendingAfterAdRef.current = null;
+    if (!pending) {
+      setIsPlaying(false);
+      setIsBuffering(false);
+      return;
+    }
+    if (pending.type === 'queueIndex') {
+      const q = queueRef.current;
+      const target = q[pending.index];
+      if (target) {
+        setCurrentIndex(pending.index);
+        startPlayback(target);
+        return;
+      }
+    }
+    if (pending.type === 'direct' || pending.type === 'live') {
+      startPlayback(pending.item);
+      return;
+    }
+    setIsPlaying(false);
+  }, [clearAdTimers, startPlayback]);
+
+  const tryInsertAdBreakThen = useCallback(
+    async (
+      slug: string,
+      pending: { type: 'direct'; item: PlayableItem } | { type: 'queueIndex'; index: number } | { type: 'live'; item: PlayableItem },
+      fallbackStart: () => void,
+      forcePreRoll = false
+    ) => {
+      if (!slug) {
+        fallbackStart();
+        return;
+      }
+      let policy = adPolicyRef.current;
+      if (!policy) {
+        policy = await fetchAdPolicy(slug);
+        if (policy) updateAdPolicyState(policy);
+      }
+      if (!policy || policy.enabled === false || policy.ads_disabled) {
+        fallbackStart();
         return;
       }
 
-      audio.pause();
-      audio.src = urls[0];
-      audio.playbackRate = item.kind === 'live' ? 1 : playbackRate;
-      audio.volume = isMuted ? 0 : volume;
-      audio.load();
-
-      audio
-        .play()
-        .then(() => {
-          if (playTokenRef.current !== token) return;
-          setIsPlaying(true);
-          setIsBuffering(false);
-        })
-        .catch((err) => {
-          if (playTokenRef.current !== token) return;
-          if (err?.name === 'AbortError') return;
-          if (err?.name === 'NotAllowedError') {
-            setIsBuffering(false);
-            setIsPlaying(false);
-            setErrorMessage('برای شروع پخش، دوباره دکمه پخش را لمس کنید.');
+      if (forcePreRoll) {
+        if (!policy.opening_ad && !policy.pre_roll) {
+          fallbackStart();
+          return;
+        }
+        const preKey = `radiosali_preroll_done_${slug}`;
+        try {
+          if (policy.pre_roll_once_per_session !== false && sessionStorage.getItem(preKey) === '1') {
+            fallbackStart();
+            return;
           }
-        });
+          sessionStorage.setItem(preKey, '1');
+        } catch {
+          // ignore
+        }
+      } else if (!isCentralBreakDue(policy)) {
+        fallbackStart();
+        return;
+      }
+
+      resetAdCounters();
+      try {
+        const res = await fetchAdBreak(slug, false);
+        if (res.ads) updateAdPolicyState(res.ads);
+        if (res.item && (res.item.url || res.item.directUrl)) {
+          pendingAfterAdRef.current = pending;
+          startPlayback(res.item);
+          return;
+        }
+      } catch {
+        // Fallback immediately to music/podcast if ad endpoint fails
+      }
+      fallbackStart();
     },
-    [isMuted, playbackRate, recordRecent, volume]
+    [isCentralBreakDue, resetAdCounters, startPlayback, updateAdPolicyState]
   );
 
   const playItem = useCallback(
     (item: PlayableItem, newQueue?: PlayableItem[]) => {
+      if (currentItemRef.current?.kind === 'ad') return;
+      clearAdTimers();
+
       if (newQueue && newQueue.length > 0) {
         const idx = newQueue.findIndex((q) => q.uid === item.uid);
         if (idx >= 0) {
@@ -208,17 +536,59 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setCurrentIndex(0);
         }
       }
-      startPlayback(item);
+
+      if (item.kind === 'ad') {
+        startPlayback(item);
+        return;
+      }
+
+      const policySlug = item.channelSlug || defaultPolicySlugRef.current;
+      const hadPreviousTrack = currentItemRef.current !== null;
+      if (hadPreviousTrack) {
+        bumpAdCounters();
+        void tryInsertAdBreakThen(
+          policySlug,
+          { type: 'direct', item },
+          () => startPlayback(item),
+          false
+        );
+      } else {
+        void tryInsertAdBreakThen(
+          policySlug,
+          { type: 'direct', item },
+          () => startPlayback(item),
+          true
+        );
+      }
     },
-    [startPlayback]
+    [bumpAdCounters, clearAdTimers, startPlayback, tryInsertAdBreakThen]
   );
 
   const playLiveChannel = useCallback(
     async (channel: RadioChannel) => {
+      clearAdTimers();
+      const audio = audioRef.current;
+      if (audio) {
+        try {
+          isUnlockingRef.current = true;
+          audio.muted = true;
+          audio.src = SILENT_WAV_URI;
+          const p = audio.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+
       setIsBuffering(true);
       setErrorMessage(null);
       try {
-        const { playable } = await fetchChannelNow(channel.slug);
+        const [{ playable }, pol] = await Promise.all([
+          fetchChannelNow(channel.slug),
+          fetchAdPolicy(channel.slug),
+        ]);
+        if (pol) updateAdPolicyState(pol);
+
         const enriched: PlayableItem = {
           ...playable,
           coverUrl: playable.coverUrl || channel.banner_url || null,
@@ -228,8 +598,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
         setQueue([enriched]);
         setCurrentIndex(0);
-        startPlayback(enriched);
+
+        await tryInsertAdBreakThen(
+          channel.slug,
+          { type: 'live', item: enriched },
+          () => startPlayback(enriched),
+          true
+        );
       } catch (err) {
+        isUnlockingRef.current = false;
         setIsBuffering(false);
         setIsPlaying(false);
         setErrorMessage(
@@ -237,10 +614,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       }
     },
-    [startPlayback]
+    [clearAdTimers, startPlayback, tryInsertAdBreakThen, updateAdPolicyState]
   );
 
   const nextTrack = useCallback(() => {
+    if (currentItemRef.current?.kind === 'ad') return;
     const q = queueRef.current;
     const idx = currentIndexRef.current;
     if (q.length <= 1) {
@@ -263,11 +641,22 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     }
 
-    setCurrentIndex(nextIdx);
-    startPlayback(q[nextIdx]);
-  }, [startPlayback]);
+    const nextCandidate = q[nextIdx];
+    const policySlug = nextCandidate?.channelSlug || currentItemRef.current?.channelSlug || defaultPolicySlugRef.current;
+    bumpAdCounters();
+    void tryInsertAdBreakThen(
+      policySlug,
+      { type: 'queueIndex', index: nextIdx },
+      () => {
+        setCurrentIndex(nextIdx);
+        startPlayback(nextCandidate);
+      },
+      false
+    );
+  }, [bumpAdCounters, startPlayback, tryInsertAdBreakThen]);
 
   const prevTrack = useCallback(() => {
+    if (currentItemRef.current?.kind === 'ad') return;
     const audio = audioRef.current;
     const item = currentItemRef.current;
     if (audio && item && item.kind !== 'live' && audio.currentTime > 4) {
@@ -295,7 +684,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     setErrorMessage(null);
-    // For live streams, reload to jump back to live edge
     if (item.kind === 'live' && item.channelSlug) {
       startPlayback(item);
       return;
@@ -317,7 +705,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const seek = useCallback((seconds: number) => {
     const audio = audioRef.current;
-    if (!audio || currentItemRef.current?.kind === 'live') return;
+    if (!audio || currentItemRef.current?.kind === 'live' || currentItemRef.current?.kind === 'ad') {
+      return;
+    }
     const clamped = Math.max(0, Math.min(seconds, audio.duration || seconds));
     audio.currentTime = clamped;
     setCurrentTime(clamped);
@@ -326,7 +716,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const skipBy = useCallback(
     (deltaSeconds: number) => {
       const audio = audioRef.current;
-      if (!audio || currentItemRef.current?.kind === 'live') return;
+      if (!audio || currentItemRef.current?.kind === 'live' || currentItemRef.current?.kind === 'ad') {
+        return;
+      }
       seek((audio.currentTime || 0) + deltaSeconds);
     },
     [seek]
@@ -399,11 +791,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setLikedItems((prev) => {
       const exists = prev.some((x) => x.uid === item.uid);
       const next = exists ? prev.filter((x) => x.uid !== item.uid) : [item, ...prev];
-      try {
-        localStorage.setItem(STORAGE_LIKED, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      writeStoredList(STORAGE_LIKED, next);
       return next;
     });
   }, []);
@@ -424,15 +812,296 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const clearError = useCallback(() => setErrorMessage(null), []);
 
+  const openArtistProfile = useCallback((name: string, slug?: string | null) => {
+    if (!name && !slug) return;
+    setRequestedArtist({ name, slug: slug ?? null });
+  }, []);
+
+  const clearRequestedArtist = useCallback(() => {
+    setRequestedArtist(null);
+  }, []);
+
+  // Offline Download Manager actions
+  const downloadItem = useCallback(
+    async (item: PlayableItem) => {
+      if (item.kind === 'live') return;
+      const urlCandidates = getCandidateUrls(item);
+      if (urlCandidates.length === 0) return;
+
+      const existing = downloadsRef.current.find((d) => d.uid === item.uid);
+      if (existing?.status === 'downloading') return;
+
+      const controller = new AbortController();
+      downloadControllersRef.current.set(item.uid, controller);
+
+      const upsertDownload = (record: OfflineDownloadItem, save = false) => {
+        setDownloads((prev) => {
+          const rest = prev.filter((d) => d.uid !== record.uid);
+          const next = [record, ...rest];
+          if (save) persistDownloads(next);
+          return next;
+        });
+      };
+
+      upsertDownload({
+        uid: item.uid,
+        item,
+        status: 'downloading',
+        progress: 5,
+        bytes: 0,
+        cachedUrl: urlCandidates[0],
+        updatedAt: Date.now(),
+      });
+
+      let lastErr = 'دانلود انجام نشد.';
+      for (const candidateUrl of urlCandidates) {
+        try {
+          const res = await fetch(candidateUrl, { signal: controller.signal });
+          if (!res.ok) {
+            lastErr = `خطای سرور (${res.status})`;
+            continue;
+          }
+
+          const contentLength = Number(res.headers.get('Content-Length') || 0);
+          const reader = res.body?.getReader();
+          const chunks: Uint8Array<ArrayBuffer>[] = [];
+          let received = 0;
+
+          if (reader) {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(new Uint8Array(value));
+                received += value.byteLength;
+                const pct =
+                  contentLength > 0
+                    ? Math.min(98, Math.round((received / contentLength) * 100))
+                    : Math.min(90, 15 + Math.round(received / 80_000));
+                upsertDownload({
+                  uid: item.uid,
+                  item,
+                  status: 'downloading',
+                  progress: pct,
+                  bytes: received,
+                  cachedUrl: candidateUrl,
+                  updatedAt: Date.now(),
+                });
+              }
+            }
+          }
+
+          const contentType = res.headers.get('Content-Type') || 'audio/mpeg';
+          const blob =
+            chunks.length > 0
+              ? new Blob(chunks, { type: contentType })
+              : await res.blob();
+
+          await saveBlobToOfflineCache(item.uid, blob);
+          downloadControllersRef.current.delete(item.uid);
+
+          upsertDownload(
+            {
+              uid: item.uid,
+              item,
+              status: 'completed',
+              progress: 100,
+              bytes: blob.size || received,
+              cachedUrl: candidateUrl,
+              updatedAt: Date.now(),
+            },
+            true
+          );
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            downloadControllersRef.current.delete(item.uid);
+            return;
+          }
+          lastErr = 'خطای دسترسی یا محدودیت شبکه هنگام ذخیره فایل.';
+        }
+      }
+
+      downloadControllersRef.current.delete(item.uid);
+      upsertDownload(
+        {
+          uid: item.uid,
+          item,
+          status: 'failed',
+          progress: 0,
+          bytes: 0,
+          cachedUrl: urlCandidates[0],
+          updatedAt: Date.now(),
+          error: lastErr,
+        },
+        true
+      );
+    },
+    [persistDownloads]
+  );
+
+  const cancelDownload = useCallback(
+    (uid: string) => {
+      const controller = downloadControllersRef.current.get(uid);
+      if (controller) {
+        controller.abort();
+        downloadControllersRef.current.delete(uid);
+      }
+      setDownloads((prev) => {
+        const next = prev.filter((d) => d.uid !== uid);
+        persistDownloads(next);
+        return next;
+      });
+    },
+    [persistDownloads]
+  );
+
+  const removeDownload = useCallback(
+    async (uid: string) => {
+      await deleteFromOfflineCache(uid);
+      setDownloads((prev) => {
+        const next = prev.filter((d) => d.uid !== uid);
+        persistDownloads(next);
+        return next;
+      });
+    },
+    [persistDownloads]
+  );
+
+  const clearAllDownloads = useCallback(async () => {
+    downloadControllersRef.current.forEach((ctrl) => ctrl.abort());
+    downloadControllersRef.current.clear();
+    await clearOfflineCache();
+    setDownloads([]);
+    persistDownloads([]);
+  }, [persistDownloads]);
+
+  const getDownloadRecord = useCallback(
+    (uid: string) => downloads.find((d) => d.uid === uid),
+    [downloads]
+  );
+
+  // Personal Playlists Manager actions
+  const createUserPlaylist = useCallback(
+    (name: string, initialItem?: PlayableItem) => {
+      const id = `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const trimmed = name.trim() || 'پلی‌لیست جدید';
+      const created: UserPlaylist = {
+        id,
+        name: trimmed,
+        createdAt: Date.now(),
+        items: initialItem ? [initialItem] : [],
+      };
+      setUserPlaylists((prev) => {
+        const next = [created, ...prev];
+        persistPlaylists(next);
+        return next;
+      });
+      return id;
+    },
+    [persistPlaylists]
+  );
+
+  const renameUserPlaylist = useCallback(
+    (id: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      setUserPlaylists((prev) => {
+        const next = prev.map((pl) => (pl.id === id ? { ...pl, name: trimmed } : pl));
+        persistPlaylists(next);
+        return next;
+      });
+    },
+    [persistPlaylists]
+  );
+
+  const deleteUserPlaylist = useCallback(
+    (id: string) => {
+      setUserPlaylists((prev) => {
+        const next = prev.filter((pl) => pl.id !== id);
+        persistPlaylists(next);
+        return next;
+      });
+    },
+    [persistPlaylists]
+  );
+
+  const addTrackToUserPlaylist = useCallback(
+    (playlistId: string, item: PlayableItem) => {
+      setUserPlaylists((prev) => {
+        const next = prev.map((pl) => {
+          if (pl.id !== playlistId) return pl;
+          if (pl.items.some((x) => x.uid === item.uid)) return pl;
+          return { ...pl, items: [...pl.items, item] };
+        });
+        persistPlaylists(next);
+        return next;
+      });
+    },
+    [persistPlaylists]
+  );
+
+  const removeTrackFromUserPlaylist = useCallback(
+    (playlistId: string, uid: string) => {
+      setUserPlaylists((prev) => {
+        const next = prev.map((pl) =>
+          pl.id === playlistId
+            ? { ...pl, items: pl.items.filter((x) => x.uid !== uid) }
+            : pl
+        );
+        persistPlaylists(next);
+        return next;
+      });
+    },
+    [persistPlaylists]
+  );
+
+  const moveTrackInUserPlaylist = useCallback(
+    (playlistId: string, fromIdx: number, toIdx: number) => {
+      setUserPlaylists((prev) => {
+        const next = prev.map((pl) => {
+          if (pl.id !== playlistId) return pl;
+          if (
+            fromIdx < 0 ||
+            toIdx < 0 ||
+            fromIdx >= pl.items.length ||
+            toIdx >= pl.items.length
+          ) {
+            return pl;
+          }
+          const copy = [...pl.items];
+          const [moved] = copy.splice(fromIdx, 1);
+          copy.splice(toIdx, 0, moved);
+          return { ...pl, items: copy };
+        });
+        persistPlaylists(next);
+        return next;
+      });
+    },
+    [persistPlaylists]
+  );
+
   // Wire HTMLAudioElement event listeners
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
     const onTimeUpdate = () => {
-      setCurrentTime(audio.currentTime || 0);
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        setDuration(audio.duration);
+      const cur = audio.currentTime || 0;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+      setCurrentTime(cur);
+      if (dur > 0) setDuration(dur);
+
+      const item = currentItemRef.current;
+      if (item?.kind === 'ad' && item.telemetryToken && dur > 0) {
+        const pct = (cur / dur) * 100;
+        const marks: (25 | 50 | 75 | 100)[] = [25, 50, 75, 100];
+        for (const q of marks) {
+          if (pct >= q - 0.5 && !adQuartilesRef.current[q]) {
+            adQuartilesRef.current[q] = true;
+            reportAdQuartile(item.telemetryToken, q);
+          }
+        }
       }
     };
 
@@ -443,25 +1112,52 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     const onPlaying = () => {
+      if (isUnlockingRef.current) return;
+      clearStallWatchdog();
       setIsPlaying(true);
       setIsBuffering(false);
       setErrorMessage(null);
     };
 
     const onPause = () => {
+      if (isUnlockingRef.current) return;
       setIsPlaying(false);
     };
 
     const onWaiting = () => {
+      if (isUnlockingRef.current) return;
       setIsBuffering(true);
     };
 
     const onCanPlay = () => {
+      if (isUnlockingRef.current) return;
+      clearStallWatchdog();
       setIsBuffering(false);
     };
 
     const onEnded = () => {
+      if (isUnlockingRef.current) return;
       const item = currentItemRef.current;
+      if (item?.kind === 'ad') {
+        reportAdComplete(item.telemetryToken, 100);
+        resetAdCounters();
+        const slug = item.channelSlug || defaultPolicySlugRef.current;
+        if (slug) {
+          fetchAdBreak(slug, true)
+            .then((res) => {
+              if (res.ads) updateAdPolicyState(res.ads);
+              if (res.item && (res.item.url || res.item.directUrl)) {
+                startPlayback(res.item);
+              } else {
+                resumePendingAfterAd();
+              }
+            })
+            .catch(() => resumePendingAfterAd());
+        } else {
+          resumePendingAfterAd();
+        }
+        return;
+      }
       if (item?.kind === 'live') {
         startPlayback(item);
         return;
@@ -475,12 +1171,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     const onError = () => {
+      if (isUnlockingRef.current) return;
+      clearStallWatchdog();
       const nextIdx = candidateIdxRef.current + 1;
       if (nextIdx < candidatesRef.current.length) {
         candidateIdxRef.current = nextIdx;
+        audio.muted = isMuted;
+        audio.volume = isMuted ? 0 : volume;
         audio.src = candidatesRef.current[nextIdx];
-        audio.load();
         audio.play().catch(() => {});
+      } else if (currentItemRef.current?.kind === 'ad') {
+        // Never leave player stuck if an ad creative URL fails
+        resumePendingAfterAd();
       } else {
         setIsBuffering(false);
         setIsPlaying(false);
@@ -498,6 +1200,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     audio.addEventListener('error', onError);
 
     return () => {
+      clearStallWatchdog();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('playing', onPlaying);
@@ -507,9 +1210,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
     };
-  }, [nextTrack, startPlayback]);
+  }, [
+    clearStallWatchdog,
+    isMuted,
+    nextTrack,
+    resetAdCounters,
+    resumePendingAfterAd,
+    startPlayback,
+    updateAdPolicyState,
+    volume,
+  ]);
 
-  // Live channel Now-Playing metadata polling (every 25s)
+  // Live channel Now-Playing metadata polling
   useEffect(() => {
     if (!currentItem || currentItem.kind !== 'live' || !currentItem.channelSlug || !isPlaying) {
       return;
@@ -529,12 +1241,117 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           };
         });
       } catch {
-        // Keep current metadata silently on transient network blip
+        // Keep current metadata silently
       }
     }, 25_000);
 
     return () => window.clearInterval(timer);
   }, [currentItem?.uid, currentItem?.channelSlug, currentItem?.kind, isPlaying]);
+
+  // Live channel mid-roll ad break scheduler & ad safety watchdog
+  useEffect(() => {
+    clearAdTimers();
+    if (!currentItem) return;
+
+    if (currentItem.kind === 'ad') {
+      // Safety unlock if an ad stalls past 90s
+      adUnlockTimerRef.current = window.setTimeout(() => {
+        if (currentItemRef.current?.kind === 'ad') {
+          resumePendingAfterAd();
+        }
+      }, 90_000);
+      return () => clearAdTimers();
+    }
+
+    const mins = Number(adPolicy?.live_break_minutes || 0);
+    if (
+      currentItem.kind === 'live' &&
+      isPlaying &&
+      adPolicy?.enabled &&
+      !adPolicy.ads_disabled &&
+      mins > 0 &&
+      currentItem.channelSlug
+    ) {
+      const slug = currentItem.channelSlug;
+      const liveSnapshot = currentItem;
+      liveBreakTimerRef.current = window.setTimeout(() => {
+        void tryInsertAdBreakThen(
+          slug,
+          { type: 'live', item: liveSnapshot },
+          () => {},
+          false
+        );
+      }, mins * 60_000);
+    }
+
+    return () => clearAdTimers();
+  }, [
+    adPolicy,
+    clearAdTimers,
+    currentItem?.uid,
+    currentItem?.kind,
+    currentItem?.channelSlug,
+    isPlaying,
+    resumePendingAfterAd,
+    tryInsertAdBreakThen,
+  ]);
+
+  // Auto-fetch missing lyrics / artist metadata for tracks (e.g., opened from playlists or albums)
+  useEffect(() => {
+    if (!currentItem || currentItem.kind !== 'track' || currentItem.lyrics) {
+      setLyricsLoading(false);
+      return;
+    }
+
+    let active = true;
+    const targetUid = currentItem.uid;
+    setLyricsLoading(true);
+
+    fetchTrackLyricsFallback(currentItem)
+      .then((found) => {
+        if (!active || !found) return;
+        setCurrentItem((prev) => {
+          if (!prev || prev.uid !== targetUid) return prev;
+          return {
+            ...prev,
+            lyrics: found.lyrics ?? prev.lyrics ?? null,
+            artistSlug: prev.artistSlug || found.artistSlug || null,
+            artists: prev.artists || found.artists,
+          };
+        });
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.uid === targetUid
+              ? {
+                  ...q,
+                  lyrics: found.lyrics ?? q.lyrics ?? null,
+                  artistSlug: q.artistSlug || found.artistSlug || null,
+                  artists: q.artists || found.artists,
+                }
+              : q
+          )
+        );
+      })
+      .finally(() => {
+        if (active) setLyricsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentItem?.uid]);
+
+  // High-frequency time sync (10fps) while playing so LRC lyrics highlight tightly on the beat
+  useEffect(() => {
+    if (!isPlaying || !currentItem || currentItem.kind === 'live') return;
+    const id = window.setInterval(() => {
+      const audio = audioRef.current;
+      if (audio && !audio.paused) {
+        setCurrentTime(audio.currentTime || 0);
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [isPlaying, currentItem?.uid, currentItem?.kind]);
 
   // Sleep timer countdown
   useEffect(() => {
@@ -553,7 +1370,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.clearInterval(id);
   }, [sleepSecondsLeft]);
 
-  // OS Media Session API for lock-screen & Bluetooth controls
+  // OS Media Session API
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentItem) return;
 
@@ -561,10 +1378,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentItem.title,
       artist: currentItem.artist,
-      album: currentItem.channelName || currentItem.subtitle || 'رادیو صالح‌بازار',
-      artwork: [
-        { src: artUrl, sizes: '512x512', type: 'image/jpeg' },
-      ],
+      album: currentItem.channelName || currentItem.subtitle || 'radiosali',
+      artwork: [{ src: artUrl, sizes: '512x512', type: 'image/jpeg' }],
     });
 
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
@@ -573,7 +1388,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       try {
         navigator.mediaSession.setActionHandler(action, fn);
       } catch {
-        // Some browsers don't support every action
+        // ignore unsupported
       }
     };
 
@@ -611,8 +1426,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sleepSecondsLeft,
       likedItems,
       recentItems,
+      downloads,
+      userPlaylists,
+      playlistPickerItem,
       isNowPlayingOpen,
+      lyricsLoading,
+      adPolicy,
+      isAdLocked: currentItem?.kind === 'ad',
+      requestedArtist,
       setIsNowPlayingOpen,
+      setPlaylistPickerItem,
+      setDefaultPolicySlug,
+      openArtistProfile,
+      clearRequestedArtist,
       playItem,
       playLiveChannel,
       togglePlay,
@@ -632,6 +1458,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isLiked,
       clearRecent,
       clearError,
+      downloadItem,
+      cancelDownload,
+      removeDownload,
+      clearAllDownloads,
+      getDownloadRecord,
+      createUserPlaylist,
+      renameUserPlaylist,
+      deleteUserPlaylist,
+      addTrackToUserPlaylist,
+      removeTrackFromUserPlaylist,
+      moveTrackInUserPlaylist,
     }),
     [
       currentItem,
@@ -650,7 +1487,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sleepSecondsLeft,
       likedItems,
       recentItems,
+      downloads,
+      userPlaylists,
+      playlistPickerItem,
       isNowPlayingOpen,
+      lyricsLoading,
+      adPolicy,
+      requestedArtist,
+      setDefaultPolicySlug,
+      openArtistProfile,
+      clearRequestedArtist,
       playItem,
       playLiveChannel,
       togglePlay,
@@ -670,6 +1516,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isLiked,
       clearRecent,
       clearError,
+      downloadItem,
+      cancelDownload,
+      removeDownload,
+      clearAllDownloads,
+      getDownloadRecord,
+      createUserPlaylist,
+      renameUserPlaylist,
+      deleteUserPlaylist,
+      addTrackToUserPlaylist,
+      removeTrackFromUserPlaylist,
+      moveTrackInUserPlaylist,
     ]
   );
 

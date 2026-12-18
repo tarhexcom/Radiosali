@@ -1,182 +1,167 @@
-import React, { useState } from 'react';
-import { Clock, ExternalLink, Heart, Moon, Sun, Trash2 } from 'lucide-react';
-import { PWAInstallButton } from '../components/PWAInstallButton';
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  Clock,
+  DownloadCloud,
+  Edit3,
+  Heart,
+  ListMusic,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { Artwork } from '../components/Artwork';
 import { TrackRow } from '../components/TrackRow';
 import { usePlayer } from '../context/PlayerContext';
+import { formatBytes } from '../services/offlineCache';
 import type { DetailView } from '../types/radio';
-import { formatDuration, formatPersianCount } from '../utils/lyrics';
+import { formatPersianCount } from '../utils/lyrics';
 
 interface LibraryViewProps {
-  theme: 'dark' | 'light';
-  onToggleTheme: () => void;
   onOpenDetail: (detail: DetailView) => void;
 }
 
-const SLEEP_OPTIONS = [
-  { label: 'خاموش', value: null },
-  { label: '۱۵ دقیقه', value: 15 },
-  { label: '۳۰ دقیقه', value: 30 },
-  { label: '۴۵ دقیقه', value: 45 },
-  { label: '۶۰ دقیقه', value: 60 },
-];
+type LibrarySubTab = 'liked' | 'playlists' | 'offline' | 'recent';
 
-export const LibraryView: React.FC<LibraryViewProps> = ({
-  theme,
-  onToggleTheme,
-  onOpenDetail,
-}) => {
-  const { likedItems, recentItems, sleepSecondsLeft, setSleepTimer, clearRecent } = usePlayer();
-  const [subTab, setSubTab] = useState<'liked' | 'recent'>('liked');
+export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenDetail }) => {
+  const {
+    likedItems,
+    recentItems,
+    downloads,
+    userPlaylists,
+    playItem,
+    clearRecent,
+    downloadItem,
+    cancelDownload,
+    removeDownload,
+    clearAllDownloads,
+    createUserPlaylist,
+    renameUserPlaylist,
+    deleteUserPlaylist,
+    removeTrackFromUserPlaylist,
+    moveTrackInUserPlaylist,
+  } = usePlayer();
+
+  const [subTab, setSubTab] = useState<LibrarySubTab>('liked');
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
+  const [offlineQuery, setOfflineQuery] = useState('');
+
+  const completedDownloads = useMemo(
+    () => downloads.filter((d) => d.status === 'completed'),
+    [downloads]
+  );
+  const activeOrFailedDownloads = useMemo(
+    () => downloads.filter((d) => d.status !== 'completed'),
+    [downloads]
+  );
+
+  const totalOfflineBytes = useMemo(
+    () => completedDownloads.reduce((sum, d) => sum + (d.bytes || 0), 0),
+    [completedDownloads]
+  );
+
+  const filteredOffline = useMemo(() => {
+    const q = offlineQuery.trim().toLowerCase();
+    if (!q) return completedDownloads;
+    return completedDownloads.filter((d) =>
+      `${d.item.title} ${d.item.artist} ${d.item.subtitle || ''}`.toLowerCase().includes(q)
+    );
+  }, [completedDownloads, offlineQuery]);
+
+  const activePlaylist = useMemo(
+    () => userPlaylists.find((p) => p.id === selectedPlaylistId) || userPlaylists[0] || null,
+    [selectedPlaylistId, userPlaylists]
+  );
+
+  const handleCreatePlaylist = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newPlaylistName.trim();
+    if (!trimmed) return;
+    const id = createUserPlaylist(trimmed);
+    setSelectedPlaylistId(id);
+    setNewPlaylistName('');
+  };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <header className="space-y-1.5">
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-zinc-900 dark:text-zinc-50">
-          کتابخانه و تنظیمات
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-[#22242B] dark:text-zinc-50">
+          کتابخانه من
         </h1>
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          علاقه‌مندی‌ها، تاریخچه پخش و تنظیمات اپلیکیشن رادیو صالح‌بازار.
+        <p className="text-sm text-[#9297A3] dark:text-zinc-400">
+          علاقه‌مندی‌ها، پلی‌لیست‌های شخصی، دانلودها و موسیقی آفلاین radiosali.
         </p>
       </header>
 
-      {/* Settings & App Controls Row */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Theme Setting */}
-        <div className="rounded-2xl p-5 bg-white dark:bg-[#13161D] border border-zinc-200/80 dark:border-zinc-800/80 flex flex-col justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">نمای ظاهری</h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              جابه‌جایی میان تم تاریک استودیویی و تم روشن.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="min-h-[44px] w-full flex items-center justify-center gap-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-semibold text-zinc-900 dark:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-          >
-            {theme === 'dark' ? (
-              <>
-                <Sun className="w-4 h-4 text-amber-500" />
-                <span>تغییر به حالت روشن</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-4 h-4 text-amber-500" />
-                <span>تغییر به حالت تاریک</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Sleep Timer */}
-        <div className="rounded-2xl p-5 bg-white dark:bg-[#13161D] border border-zinc-200/80 dark:border-zinc-800/80 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between">
-            <div className="space-y-1">
-              <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">تایمر خواب</h2>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                توقف خودکار پخش پس از زمان انتخابی.
-              </p>
-            </div>
-            {sleepSecondsLeft !== null && (
-              <span className="text-xs font-mono-num font-bold text-amber-500">
-                {formatDuration(sleepSecondsLeft)}
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-5 gap-1">
-            {SLEEP_OPTIONS.map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                onClick={() => setSleepTimer(opt.value)}
-                className="min-h-[38px] rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-amber-500 hover:text-zinc-950 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* PWA Install & Source */}
-        <div className="rounded-2xl p-5 bg-white dark:bg-[#13161D] border border-zinc-200/80 dark:border-zinc-800/80 flex flex-col justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-              نصب روی گوشی و دسکتاپ
-            </h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              دسترسی سریع از صفحه اصلی بدون نیاز به مرورگر.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <PWAInstallButton variant="full" />
-            <a
-              href="https://radio.salehbazar.com/public"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 hover:text-amber-500 transition-colors py-1"
+      {/* Sub-navigation Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        {[
+          {
+            id: 'liked' as const,
+            label: `علاقه‌مندی‌ها (${formatPersianCount(likedItems.length)})`,
+            icon: Heart,
+          },
+          {
+            id: 'playlists' as const,
+            label: `پلی‌لیست‌های من (${formatPersianCount(userPlaylists.length)})`,
+            icon: ListMusic,
+          },
+          {
+            id: 'offline' as const,
+            label: `آفلاین و دانلودها (${formatPersianCount(downloads.length)})`,
+            icon: DownloadCloud,
+          },
+          {
+            id: 'recent' as const,
+            label: `پخش‌های اخیر (${formatPersianCount(recentItems.length)})`,
+            icon: Clock,
+          },
+        ].map(({ id, label, icon: Icon }) => {
+          const active = subTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSubTab(id)}
+              className={`min-h-[42px] px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                active
+                  ? 'bg-[#39C9AD] text-white shadow-sm shadow-[#39C9AD]/25'
+                  : 'rs-card text-[#22242B] dark:text-zinc-300 hover:border-[#39C9AD]/50'
+              }`}
             >
-              <span>radio.salehbazar.com</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
+              <Icon className="w-4 h-4 shrink-0" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Liked / Recent Segmented List */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-200/80 dark:bg-[#141820]">
-            <button
-              type="button"
-              onClick={() => setSubTab('liked')}
-              className={`min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                subTab === 'liked'
-                  ? 'bg-white dark:bg-[#1E2430] text-zinc-900 dark:text-zinc-100 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400'
-              }`}
-            >
-              <Heart className="w-4 h-4" />
-              <span>علاقه‌مندی‌ها ({formatPersianCount(likedItems.length)})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('recent')}
-              className={`min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                subTab === 'recent'
-                  ? 'bg-white dark:bg-[#1E2430] text-zinc-900 dark:text-zinc-100 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400'
-              }`}
-            >
-              <Clock className="w-4 h-4" />
-              <span>پخش‌های اخیر ({formatPersianCount(recentItems.length)})</span>
-            </button>
-          </div>
-
-          {subTab === 'recent' && recentItems.length > 0 && (
-            <button
-              type="button"
-              onClick={clearRecent}
-              className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-zinc-500 hover:text-red-500 flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>پاک‌سازی تاریخچه</span>
-            </button>
-          )}
-        </div>
-
-        {subTab === 'liked' ? (
-          likedItems.length === 0 ? (
-            <div className="rounded-2xl bg-white dark:bg-[#13161D] border border-zinc-200/80 dark:border-zinc-800/80 p-12 text-center space-y-2">
-              <Heart className="w-8 h-8 mx-auto text-zinc-400" />
-              <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">
+      {/* TAB 1: LIKED TRACKS */}
+      {subTab === 'liked' && (
+        <section className="space-y-4">
+          {likedItems.length === 0 ? (
+            <div className="rounded-3xl rs-card p-12 text-center space-y-2">
+              <span className="w-14 h-14 mx-auto rounded-full bg-[#E5F8F3] dark:bg-[#39C9AD]/15 text-[#39C9AD] flex items-center justify-center">
+                <Heart className="w-6 h-6" />
+              </span>
+              <p className="text-sm font-bold text-[#22242B] dark:text-zinc-200 pt-2">
                 هنوز قطعه‌ای را به علاقه‌مندی‌ها اضافه نکرده‌اید.
               </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                با لمس آیکون قلب کنار هر آهنگ، کانال زنده یا اپیزود، آن را اینجا ذخیره کنید.
+              <p className="text-xs text-[#9297A3]">
+                با لمس آیکون قلب کنار هر آهنگ یا رادیو زنده، آن را اینجا ذخیره کنید.
               </p>
             </div>
           ) : (
-            <div className="space-y-1">
+            <div className="rounded-3xl rs-card p-3 sm:p-5 space-y-1">
               {likedItems.map((item, idx) => (
                 <TrackRow
                   key={item.uid}
@@ -189,33 +174,472 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 />
               ))}
             </div>
-          )
-        ) : recentItems.length === 0 ? (
-          <div className="rounded-2xl bg-white dark:bg-[#13161D] border border-zinc-200/80 dark:border-zinc-800/80 p-12 text-center space-y-2">
-            <Clock className="w-8 h-8 mx-auto text-zinc-400" />
-            <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">
-              تاریخچه پخش شما خالی است.
-            </p>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              آهنگ‌ها و کانال‌هایی که گوش می‌دهید به‌صورت خودکار اینجا ثبت می‌شوند.
-            </p>
+          )}
+        </section>
+      )}
+
+      {/* TAB 2: PERSONAL PLAYLISTS MANAGER */}
+      {subTab === 'playlists' && (
+        <section className="space-y-6">
+          <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2 max-w-md">
+            <input
+              type="text"
+              value={newPlaylistName}
+              onChange={(e) => setNewPlaylistName(e.target.value)}
+              placeholder="ساخت پلی‌لیست جدید..."
+              className="flex-1 min-h-[46px] rounded-full bg-white dark:bg-[#13161D] border border-[#EEEEF2] dark:border-zinc-800 px-4 text-sm text-[#22242B] dark:text-zinc-100 placeholder:text-[#9297A3] focus:outline-none focus:border-[#39C9AD]"
+            />
+            <button
+              type="submit"
+              disabled={!newPlaylistName.trim()}
+              className="min-h-[46px] px-5 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] disabled:opacity-45 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>ساخت پلی‌لیست</span>
+            </button>
+          </form>
+
+          {userPlaylists.length === 0 ? (
+            <div className="rounded-3xl rs-card p-12 text-center space-y-2">
+              <span className="w-14 h-14 mx-auto rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 text-[#8171D9] flex items-center justify-center">
+                <ListMusic className="w-6 h-6" />
+              </span>
+              <p className="text-sm font-bold text-[#22242B] dark:text-zinc-200 pt-2">
+                هنوز پلی‌لیست شخصی نساخته‌اید.
+              </p>
+              <p className="text-xs text-[#9297A3]">
+                یک پلی‌لیست بسازید یا از آیکون پوشه کنار هر آهنگ، قطعات را اضافه کنید.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Playlist List */}
+              <div className="lg:col-span-4 space-y-2">
+                {userPlaylists.map((pl) => {
+                  const selected = activePlaylist?.id === pl.id;
+                  return (
+                    <div
+                      key={pl.id}
+                      className={`rounded-2xl p-3 rs-card transition-all ${
+                        selected ? 'ring-2 ring-[#39C9AD]' : 'hover:border-[#39C9AD]/50'
+                      }`}
+                    >
+                      {renamingId === pl.id ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            renameUserPlaylist(pl.id, renameText);
+                            setRenamingId(null);
+                          }}
+                          className="flex items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={renameText}
+                            onChange={(e) => setRenameText(e.target.value)}
+                            className="flex-1 min-h-[38px] rounded-xl bg-[#F7F8FA] dark:bg-zinc-900 px-3 text-xs font-bold text-[#22242B] dark:text-zinc-100 focus:outline-none"
+                            autoFocus
+                          />
+                          <button
+                            type="submit"
+                            className="px-3 min-h-[38px] rounded-xl bg-[#39C9AD] text-white text-xs font-bold cursor-pointer"
+                          >
+                            ثبت
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPlaylistId(pl.id)}
+                            className="flex items-center gap-3 min-w-0 flex-1 text-right cursor-pointer"
+                          >
+                            <span className="w-10 h-10 rounded-xl bg-[#E5F8F3] dark:bg-[#39C9AD]/15 text-[#39C9AD] flex items-center justify-center shrink-0">
+                              <ListMusic className="w-5 h-5" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
+                                {pl.name}
+                              </p>
+                              <p className="text-xs text-[#9297A3]">
+                                {formatPersianCount(pl.items.length)} قطعه
+                              </p>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingId(pl.id);
+                                setRenameText(pl.name);
+                              }}
+                              aria-label="تغییر نام"
+                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#39C9AD] cursor-pointer"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteUserPlaylist(pl.id)}
+                              aria-label="حذف پلی‌لیست"
+                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-red-500 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Active Playlist Tracks */}
+              {activePlaylist && (
+                <div className="lg:col-span-8 rounded-3xl rs-card p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#EEEEF2] dark:border-zinc-800">
+                    <div>
+                      <h2 className="text-lg font-extrabold text-[#22242B] dark:text-zinc-100">
+                        {activePlaylist.name}
+                      </h2>
+                      <p className="text-xs text-[#9297A3]">
+                        {formatPersianCount(activePlaylist.items.length)} قطعه ذخیره شده
+                      </p>
+                    </div>
+                    {activePlaylist.items.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playItem(activePlaylist.items[0], activePlaylist.items)
+                        }
+                        className="min-h-[40px] px-4 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                        <span>پخش همه</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {activePlaylist.items.length === 0 ? (
+                    <p className="py-10 text-center text-xs text-[#9297A3]">
+                      این پلی‌لیست خالی است. با آیکون پوشه کنار هر آهنگ به آن قطعه اضافه کنید.
+                    </p>
+                  ) : (
+                    <div className="space-y-1">
+                      {activePlaylist.items.map((item, idx) => (
+                        <div
+                          key={`${activePlaylist.id}-${item.uid}`}
+                          className="flex items-center gap-2 p-2 rounded-2xl hover:bg-[#F7F8FA] dark:hover:bg-zinc-800/50"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => playItem(item, activePlaylist.items)}
+                            className="flex items-center gap-3 min-w-0 flex-1 text-right cursor-pointer"
+                          >
+                            <Artwork
+                              src={item.coverUrl}
+                              alt={item.title}
+                              className="w-11 h-11 shrink-0"
+                              rounded="rounded-xl"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
+                                {item.title}
+                              </p>
+                              <p className="text-xs text-[#9297A3] truncate">{item.artist}</p>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() =>
+                                moveTrackInUserPlaylist(activePlaylist.id, idx, idx - 1)
+                              }
+                              aria-label="انتقال به بالا"
+                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#22242B] disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowUp className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === activePlaylist.items.length - 1}
+                              onClick={() =>
+                                moveTrackInUserPlaylist(activePlaylist.id, idx, idx + 1)
+                              }
+                              aria-label="انتقال به پایین"
+                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#22242B] disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowDown className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                removeTrackFromUserPlaylist(activePlaylist.id, item.uid)
+                              }
+                              aria-label="حذف از پلی‌لیست"
+                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-red-500 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: OFFLINE MUSIC & DOWNLOAD MANAGER */}
+      {subTab === 'offline' && (
+        <section className="space-y-6">
+          {/* Storage Summary */}
+          <div className="rounded-3xl rs-card p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="w-11 h-11 rounded-2xl bg-[#E5F8F3] dark:bg-[#39C9AD]/15 text-[#39C9AD] flex items-center justify-center shrink-0">
+                <WifiOff className="w-5 h-5" />
+              </span>
+              <div>
+                <p className="text-sm font-extrabold text-[#22242B] dark:text-zinc-100">
+                  موسیقی آفلاین و مدیریت دانلودها
+                </p>
+                <p className="text-xs text-[#9297A3] mt-0.5">
+                  {formatPersianCount(completedDownloads.length)} فایل آماده پخش بدون اینترنت · فضای
+                  اشغال‌شده: {formatBytes(totalOfflineBytes)}
+                </p>
+              </div>
+            </div>
+
+            {downloads.length > 0 && (
+              <div className="flex items-center gap-2">
+                {completedDownloads.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      playItem(
+                        completedDownloads[0].item,
+                        completedDownloads.map((d) => d.item)
+                      )
+                    }
+                    className="min-h-[40px] px-4 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-white" />
+                    <span>پخش آفلاین</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={clearAllDownloads}
+                  className="min-h-[40px] px-4 rounded-full bg-[#F7F8FA] dark:bg-zinc-800 hover:text-red-500 text-xs font-bold text-[#9297A3] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>پاک‌سازی همه</span>
+                </button>
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="space-y-1">
-            {recentItems.map((item, idx) => (
-              <TrackRow
-                key={`${item.uid}-${idx}`}
-                item={item}
-                index={idx}
-                queue={recentItems}
-                onArtistClick={(slug, name) =>
-                  onOpenDetail({ type: 'artist', slug, title: name })
-                }
-              />
-            ))}
-          </div>
-        )}
-      </section>
+
+          {/* Active & Failed Downloads Queue */}
+          {activeOrFailedDownloads.length > 0 && (
+            <div className="rounded-3xl rs-card p-5 space-y-3">
+              <h2 className="text-sm font-extrabold text-[#22242B] dark:text-zinc-100">
+                صف دانلود و وضعیت ({formatPersianCount(activeOrFailedDownloads.length)})
+              </h2>
+              <div className="space-y-2.5">
+                {activeOrFailedDownloads.map((dl) => (
+                  <div
+                    key={dl.uid}
+                    className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F7F8FA] dark:bg-zinc-900"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <Artwork
+                        src={dl.item.coverUrl}
+                        alt={dl.item.title}
+                        className="w-11 h-11 shrink-0"
+                        rounded="rounded-xl"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="text-xs font-bold text-[#22242B] dark:text-zinc-100 truncate">
+                          {dl.item.title}
+                        </p>
+                        {dl.status === 'downloading' ? (
+                          <div className="space-y-1">
+                            <div className="h-1.5 w-full rounded-full bg-[#EEEEF2] dark:bg-zinc-800 overflow-hidden">
+                              <div
+                                className="h-full bg-[#39C9AD] transition-[width]"
+                                style={{ width: `${dl.progress}%` }}
+                              />
+                            </div>
+                            <p className="text-[11px] font-mono-num text-[#39C9AD]">
+                              در حال دریافت · {dl.progress}%
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-red-500 truncate">
+                            {dl.error || 'خطا در دانلود'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {dl.status === 'failed' && (
+                        <button
+                          type="button"
+                          onClick={() => downloadItem(dl.item)}
+                          aria-label="تلاش مجدد"
+                          className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#39C9AD] hover:bg-[#E5F8F3] cursor-pointer"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          dl.status === 'downloading'
+                            ? cancelDownload(dl.uid)
+                            : removeDownload(dl.uid)
+                        }
+                        aria-label="لغو و حذف"
+                        className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#9297A3] hover:text-red-500 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Completed Offline Tracks */}
+          {completedDownloads.length === 0 ? (
+            <div className="rounded-3xl rs-card p-12 text-center space-y-2">
+              <span className="w-14 h-14 mx-auto rounded-full bg-[#E5F8F3] dark:bg-[#39C9AD]/15 text-[#39C9AD] flex items-center justify-center">
+                <DownloadCloud className="w-6 h-6" />
+              </span>
+              <p className="text-sm font-bold text-[#22242B] dark:text-zinc-200 pt-2">
+                هنوز آهنگی برای پخش آفلاین دانلود نشده است.
+              </p>
+              <p className="text-xs text-[#9297A3]">
+                با لمس آیکون دانلود کنار هر آهنگ یا اپیزود، آن را برای شنیدن بدون اینترنت ذخیره کنید.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="relative max-w-md">
+                <Search className="w-4 h-4 text-[#9297A3] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={offlineQuery}
+                  onChange={(e) => setOfflineQuery(e.target.value)}
+                  placeholder="جستجو در موسیقی‌های آفلاین..."
+                  className="w-full min-h-[44px] rounded-full bg-white dark:bg-[#13161D] border border-[#EEEEF2] dark:border-zinc-800 pr-10 pl-10 text-sm text-[#22242B] dark:text-zinc-100 placeholder:text-[#9297A3] focus:outline-none focus:border-[#39C9AD]"
+                />
+              </div>
+
+              <div className="rounded-3xl rs-card p-3 sm:p-5 space-y-1">
+                {filteredOffline.map((dl) => (
+                  <div
+                    key={dl.uid}
+                    className="flex items-center justify-between gap-3 p-2.5 rounded-2xl hover:bg-[#F7F8FA] dark:hover:bg-zinc-800/50"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playItem(
+                          dl.item,
+                          filteredOffline.map((x) => x.item)
+                        )
+                      }
+                      className="flex items-center gap-3 min-w-0 flex-1 text-right cursor-pointer"
+                    >
+                      <Artwork
+                        src={dl.item.coverUrl}
+                        alt={dl.item.title}
+                        className="w-12 h-12 shrink-0"
+                        rounded="rounded-xl"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
+                          {dl.item.title}
+                        </p>
+                        <p className="text-xs text-[#9297A3] truncate mt-0.5">
+                          {dl.item.artist} · {formatBytes(dl.bytes)}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <CheckCircle2 className="w-4 h-4 text-[#39C9AD]" />
+                      <button
+                        type="button"
+                        onClick={() => removeDownload(dl.uid)}
+                        aria-label="حذف فایل آفلاین"
+                        className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#9297A3] hover:text-red-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 4: RECENTLY PLAYED */}
+      {subTab === 'recent' && (
+        <section className="space-y-4">
+          {recentItems.length > 0 && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={clearRecent}
+                className="min-h-[40px] px-4 rounded-full rs-card text-xs font-bold text-[#9297A3] hover:text-red-500 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>پاک‌سازی تاریخچه</span>
+              </button>
+            </div>
+          )}
+
+          {recentItems.length === 0 ? (
+            <div className="rounded-3xl rs-card p-12 text-center space-y-2">
+              <span className="w-14 h-14 mx-auto rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 text-[#8171D9] flex items-center justify-center">
+                <Clock className="w-6 h-6" />
+              </span>
+              <p className="text-sm font-bold text-[#22242B] dark:text-zinc-200 pt-2">
+                تاریخچه پخش شما خالی است.
+              </p>
+              <p className="text-xs text-[#9297A3]">
+                آهنگ‌ها و کانال‌هایی که گوش می‌دهید به‌صورت خودکار اینجا ثبت می‌شوند.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-3xl rs-card p-3 sm:p-5 space-y-1">
+              {recentItems.map((item, idx) => (
+                <TrackRow
+                  key={`${item.uid}-${idx}`}
+                  item={item}
+                  index={idx}
+                  queue={recentItems}
+                  onArtistClick={(slug, name) =>
+                    onOpenDetail({ type: 'artist', slug, title: name })
+                  }
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

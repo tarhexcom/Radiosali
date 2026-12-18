@@ -1,8 +1,10 @@
 import React from 'react';
 import {
   ChevronUp,
+  ExternalLink,
   Heart,
   Loader2,
+  Megaphone,
   Moon,
   Pause,
   Play,
@@ -16,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
+import { reportAdClick } from '../services/radioApi';
 import { formatDuration } from '../utils/lyrics';
 import { Artwork } from './Artwork';
 
@@ -43,19 +46,21 @@ export const PlayerBar: React.FC = () => {
     toggleLike,
     isLiked,
     setIsNowPlayingOpen,
+    openArtistProfile,
     clearError,
   } = usePlayer();
 
   if (!currentItem) return null;
 
   const isLive = currentItem.kind === 'live';
+  const isAd = currentItem.kind === 'ad';
   const liked = isLiked(currentItem.uid);
   const progressPct = !isLive && duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
     <>
       {errorMessage && (
-        <div className="fixed bottom-[126px] lg:bottom-[92px] left-4 right-4 lg:right-72 z-40 flex items-center justify-between gap-3 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-medium text-white shadow-xl">
+        <div className="fixed bottom-[142px] lg:bottom-[92px] left-4 right-4 lg:right-72 z-40 flex items-center justify-between gap-3 rounded-2xl bg-red-600 px-4 py-2.5 text-xs font-medium text-white shadow-xl">
           <span>{errorMessage}</span>
           <button
             type="button"
@@ -68,17 +73,17 @@ export const PlayerBar: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile Mini Player (compact 56px floating above bottom tab bar) */}
-      <div className="lg:hidden fixed bottom-[58px] left-2 right-2 z-30 rounded-2xl bg-white/95 dark:bg-[#161A23]/95 backdrop-blur-xl border border-zinc-200 dark:border-zinc-800 shadow-lg overflow-hidden">
+      {/* Mobile Floating Mini Player (positioned cleanly above floating bottom navigation) */}
+      <div className="lg:hidden fixed bottom-[72px] left-3 right-3 z-30 rounded-2xl bg-white/95 dark:bg-[#161A23]/95 backdrop-blur-xl border border-[#EEEEF2] dark:border-zinc-800 shadow-[0_8px_28px_rgba(34,36,43,0.10)] overflow-hidden">
         {!isLive && (
-          <div className="h-[2px] w-full bg-zinc-200 dark:bg-zinc-800" dir="ltr">
+          <div className="h-[2.5px] w-full bg-[#EEEEF2] dark:bg-zinc-800" dir="ltr">
             <div
-              className="h-full bg-amber-500 transition-[width] duration-200"
+              className="h-full bg-[#39C9AD] transition-[width] duration-200"
               style={{ width: `${progressPct}%` }}
             />
           </div>
         )}
-        <div className="flex items-center gap-2.5 px-2.5 h-14">
+        <div className="flex items-center gap-2.5 px-3 h-14">
           <button
             type="button"
             onClick={() => setIsNowPlayingOpen(true)}
@@ -88,63 +93,82 @@ export const PlayerBar: React.FC = () => {
               src={currentItem.coverUrl}
               alt={currentItem.title}
               className="w-10 h-10 shrink-0"
-              rounded="rounded-lg"
+              rounded="rounded-xl"
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 {isLive && isPlaying && (
                   <span className="inline-flex items-end gap-[2px] h-3 shrink-0" aria-hidden="true">
-                    <span className="w-[2px] h-full bg-amber-500 rounded-full eq-bar" />
+                    <span className="w-[2px] h-full bg-[#39C9AD] rounded-full eq-bar" />
                     <span
-                      className="w-[2px] h-full bg-amber-500 rounded-full eq-bar"
+                      className="w-[2px] h-full bg-[#39C9AD] rounded-full eq-bar"
                       style={{ animationDelay: '0.2s' }}
                     />
                     <span
-                      className="w-[2px] h-full bg-amber-500 rounded-full eq-bar"
+                      className="w-[2px] h-full bg-[#39C9AD] rounded-full eq-bar"
                       style={{ animationDelay: '0.4s' }}
                     />
                   </span>
                 )}
-                <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                <p className="text-xs font-extrabold text-[#22242B] dark:text-zinc-100 truncate">
                   {currentItem.title}
                 </p>
               </div>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                {isLive ? `پخش زنده · ${currentItem.channelName || currentItem.artist}` : currentItem.artist}
+              <p className="text-[11px] text-[#9297A3] dark:text-zinc-400 truncate">
+                {isAd
+                  ? currentItem.adKind === 'voleh'
+                    ? 'وله معرفی رادیو سالی'
+                    : 'پیام بازرگانی'
+                  : isLive
+                  ? `پخش زنده · ${currentItem.channelName || currentItem.artist}`
+                  : currentItem.artist}
               </p>
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={() => toggleLike(currentItem)}
-            aria-label="علاقه‌مندی"
-            className={`min-h-[44px] min-w-[40px] flex items-center justify-center cursor-pointer ${
-              liked ? 'text-amber-500' : 'text-zinc-400'
-            }`}
-          >
-            <Heart className={`w-4 h-4 ${liked ? 'fill-amber-500' : ''}`} />
-          </button>
+          {!isAd && (
+            <button
+              type="button"
+              onClick={() => toggleLike(currentItem)}
+              aria-label="علاقه‌مندی"
+              className={`min-h-[40px] min-w-[36px] flex items-center justify-center cursor-pointer ${
+                liked ? 'text-[#39C9AD]' : 'text-[#9297A3]'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${liked ? 'fill-[#39C9AD]' : ''}`} />
+            </button>
+          )}
 
           <button
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? 'توقف' : 'پخش'}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-amber-500 text-zinc-950 active:scale-95 transition-transform cursor-pointer"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#39C9AD] text-white active:scale-95 transition-transform cursor-pointer shadow-sm shadow-[#39C9AD]/30"
           >
             {isBuffering ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : isPlaying ? (
-              <Pause className="w-5 h-5 fill-zinc-950" />
+              <Pause className="w-4 h-4 fill-white" />
             ) : (
-              <Play className="w-5 h-5 fill-zinc-950" />
+              <Play className="w-4 h-4 fill-white" />
             )}
           </button>
+
+          {!isLive && !isAd && (
+            <button
+              type="button"
+              onClick={nextTrack}
+              aria-label="قطعه بعدی"
+              className="min-h-[40px] min-w-[36px] flex items-center justify-center text-[#22242B] dark:text-zinc-200 cursor-pointer"
+            >
+              <SkipBack className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
       {/* Desktop Studio Player Bar */}
-      <div className="hidden lg:flex fixed bottom-0 left-0 right-0 z-40 h-20 bg-white/95 dark:bg-[#11141B]/95 backdrop-blur-xl border-t border-zinc-200 dark:border-zinc-800/90 px-6 items-center justify-between gap-6">
+      <div className="hidden lg:flex fixed bottom-0 left-0 right-0 z-40 h-20 bg-white/95 dark:bg-[#11141B]/95 backdrop-blur-xl border-t border-[#EEEEF2] dark:border-zinc-800/90 px-6 items-center justify-between gap-6 shadow-[0_-4px_24px_rgba(34,36,43,0.04)]">
         {/* Right Zone (RTL start): Track info */}
         <div className="flex items-center gap-3.5 w-[28%] min-w-0">
           <button
@@ -168,59 +192,86 @@ export const PlayerBar: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsNowPlayingOpen(true)}
-              className="block w-full text-right text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate hover:text-amber-500 transition-colors cursor-pointer"
+              className="block w-full text-right text-sm font-extrabold text-[#22242B] dark:text-zinc-100 truncate hover:text-[#39C9AD] transition-colors cursor-pointer"
             >
               {currentItem.title}
             </button>
-            <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-              {isLive && (
-                <span className="font-semibold text-amber-600 dark:text-amber-400 shrink-0">
-                  پخش زنده
+            <div className="flex items-center gap-1.5 text-xs text-[#9297A3] dark:text-zinc-400 mt-0.5 truncate">
+              {isAd && (
+                <span className="inline-flex items-center gap-1 font-bold text-[#8171D9] shrink-0">
+                  <Megaphone className="w-3 h-3" />
+                  <span>{currentItem.adKind === 'voleh' ? 'وله رادیو' : 'تبلیغات'}</span>
                 </span>
               )}
-              {isLive && <span aria-hidden="true">·</span>}
-              <span className="truncate">{currentItem.artist}</span>
+              {isLive && (
+                <span className="font-bold text-[#39C9AD] shrink-0">پخش زنده</span>
+              )}
+              {(isLive || isAd) && <span aria-hidden="true">·</span>}
+              {!isAd && currentItem.kind !== 'podcast' && currentItem.kind !== 'audiobook' ? (
+                <button
+                  type="button"
+                  onClick={() => openArtistProfile(currentItem.artist, currentItem.artistSlug)}
+                  className="truncate hover:text-[#39C9AD] hover:underline transition-colors cursor-pointer"
+                >
+                  {currentItem.artist}
+                </button>
+              ) : (
+                <span className="truncate">{currentItem.subtitle || currentItem.artist}</span>
+              )}
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => toggleLike(currentItem)}
-            aria-label={liked ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
-            className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
-              liked
-                ? 'text-amber-500'
-                : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-            }`}
-          >
-            <Heart className={`w-4 h-4 ${liked ? 'fill-amber-500' : ''}`} />
-          </button>
+          {!isAd ? (
+            <button
+              type="button"
+              onClick={() => toggleLike(currentItem)}
+              aria-label={liked ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
+              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full transition-colors cursor-pointer ${
+                liked
+                  ? 'text-[#39C9AD]'
+                  : 'text-[#9297A3] hover:text-[#22242B] dark:hover:text-zinc-100'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${liked ? 'fill-[#39C9AD]' : ''}`} />
+            </button>
+          ) : currentItem.ctaUrl ? (
+            <a
+              href={currentItem.ctaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => reportAdClick(currentItem.telemetryToken)}
+              className="px-3 py-1.5 rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 text-[#8171D9] text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <span>{currentItem.ctaText || 'مشاهده'}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          ) : null}
         </div>
 
         {/* Center Zone: Transport controls + progress bar */}
         <div className="flex flex-col items-center gap-1.5 flex-1 max-w-xl">
           <div className="flex items-center gap-3">
-            {!isLive && (
+            {!isLive && !isAd && (
               <button
                 type="button"
                 onClick={toggleShuffle}
                 aria-label="پخش تصادفی"
-                className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                className={`p-2 rounded-full transition-colors cursor-pointer ${
                   shuffle
-                    ? 'text-amber-500'
-                    : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    ? 'text-[#39C9AD] bg-[#E5F8F3] dark:bg-[#39C9AD]/15'
+                    : 'text-[#9297A3] hover:text-[#22242B] dark:hover:text-zinc-100'
                 }`}
               >
                 <Shuffle className="w-4 h-4" />
               </button>
             )}
 
-            {!isLive && (
+            {!isLive && !isAd && (
               <button
                 type="button"
                 onClick={prevTrack}
                 aria-label="قطعه قبلی"
-                className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
+                className="p-2 rounded-full text-[#22242B] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
                 <SkipForward className="w-4 h-4" />
               </button>
@@ -230,37 +281,37 @@ export const PlayerBar: React.FC = () => {
               type="button"
               onClick={togglePlay}
               aria-label={isPlaying ? 'توقف' : 'پخش'}
-              className="w-10 h-10 rounded-full bg-amber-500 text-zinc-950 flex items-center justify-center hover:bg-amber-400 active:scale-95 transition-all shadow-md shadow-amber-500/20 cursor-pointer"
+              className="w-10 h-10 rounded-full bg-[#39C9AD] text-white flex items-center justify-center hover:bg-[#54D5BD] active:scale-95 transition-all shadow-md shadow-[#39C9AD]/25 cursor-pointer"
             >
               {isBuffering ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
               ) : isPlaying ? (
-                <Pause className="w-5 h-5 fill-zinc-950" />
+                <Pause className="w-5 h-5 fill-white" />
               ) : (
-                <Play className="w-5 h-5 fill-zinc-950" />
+                <Play className="w-5 h-5 fill-white" />
               )}
             </button>
 
-            {!isLive && (
+            {!isLive && !isAd && (
               <button
                 type="button"
                 onClick={nextTrack}
                 aria-label="قطعه بعدی"
-                className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
+                className="p-2 rounded-full text-[#22242B] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
                 <SkipBack className="w-4 h-4" />
               </button>
             )}
 
-            {!isLive && (
+            {!isLive && !isAd && (
               <button
                 type="button"
                 onClick={cycleRepeatMode}
                 aria-label="تکرار"
-                className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                className={`p-2 rounded-full transition-colors cursor-pointer ${
                   repeatMode !== 'off'
-                    ? 'text-amber-500'
-                    : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    ? 'text-[#39C9AD] bg-[#E5F8F3] dark:bg-[#39C9AD]/15'
+                    : 'text-[#9297A3] hover:text-[#22242B] dark:hover:text-zinc-100'
                 }`}
               >
                 {repeatMode === 'one' ? (
@@ -273,29 +324,29 @@ export const PlayerBar: React.FC = () => {
           </div>
 
           {isLive ? (
-            <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+            <div className="flex items-center gap-2 text-[11px] text-[#9297A3] dark:text-zinc-400">
               {isPlaying && (
                 <span className="inline-flex items-end gap-[2px] h-3" aria-hidden="true">
-                  <span className="w-[2px] h-full bg-amber-500 rounded-full eq-bar" />
+                  <span className="w-[2px] h-full bg-[#39C9AD] rounded-full eq-bar" />
                   <span
-                    className="w-[2px] h-full bg-amber-500 rounded-full eq-bar"
+                    className="w-[2px] h-full bg-[#39C9AD] rounded-full eq-bar"
                     style={{ animationDelay: '0.25s' }}
                   />
                   <span
-                    className="w-[2px] h-full bg-amber-500 rounded-full eq-bar"
+                    className="w-[2px] h-full bg-[#39C9AD] rounded-full eq-bar"
                     style={{ animationDelay: '0.45s' }}
                   />
                 </span>
               )}
               <span>
                 {isPlaying
-                  ? `در حال پخش زنده از ${currentItem.channelName || 'رادیو صالح‌بازار'}`
+                  ? `در حال پخش زنده از ${currentItem.channelName || 'radiosali'}`
                   : 'پخش زنده متوقف شده است'}
               </span>
             </div>
           ) : (
             <div className="w-full flex items-center gap-2.5" dir="ltr">
-              <span className="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400 w-10 text-right">
+              <span className="text-[11px] font-mono-num text-[#9297A3] w-10 text-right">
                 {formatDuration(currentTime)}
               </span>
               <input
@@ -303,15 +354,16 @@ export const PlayerBar: React.FC = () => {
                 min={0}
                 max={duration || 100}
                 step={0.5}
+                disabled={isAd}
                 value={Math.min(currentTime, duration || 100)}
                 onChange={(e) => seek(Number(e.target.value))}
                 aria-label="موقعیت پخش"
                 className="studio-slider flex-1 h-1.5 rounded-full"
                 style={{
-                  background: `linear-gradient(to right, #f59e0b ${progressPct}%, rgba(161,161,170,0.3) ${progressPct}%)`,
+                  background: `linear-gradient(to right, #39C9AD ${progressPct}%, rgba(146,151,163,0.28) ${progressPct}%)`,
                 }}
               />
-              <span className="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400 w-10">
+              <span className="text-[11px] font-mono-num text-[#9297A3] w-10">
                 {formatDuration(duration)}
               </span>
             </div>
@@ -324,7 +376,7 @@ export const PlayerBar: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsNowPlayingOpen(true)}
-              className="flex items-center gap-1 text-xs font-mono-num text-amber-600 dark:text-amber-400 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 text-xs font-mono-num text-[#8171D9] hover:underline cursor-pointer whitespace-nowrap shrink-0"
               title="تایمر خواب فعال"
             >
               <Moon className="w-3.5 h-3.5" />
@@ -337,7 +389,7 @@ export const PlayerBar: React.FC = () => {
               type="button"
               onClick={toggleMute}
               aria-label={isMuted ? 'وصل صدا' : 'قطع صدا'}
-              className="p-2 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+              className="p-2 rounded-full text-[#9297A3] hover:text-[#22242B] dark:hover:text-zinc-100 cursor-pointer"
             >
               {isMuted || volume === 0 ? (
                 <VolumeX className="w-4 h-4" />
@@ -355,7 +407,7 @@ export const PlayerBar: React.FC = () => {
               aria-label="تنظیم صدا"
               className="studio-slider w-24 h-1.5 rounded-full"
               style={{
-                background: `linear-gradient(to right, #f59e0b ${(isMuted ? 0 : volume) * 100}%, rgba(161,161,170,0.3) ${(isMuted ? 0 : volume) * 100}%)`,
+                background: `linear-gradient(to right, #39C9AD ${(isMuted ? 0 : volume) * 100}%, rgba(146,151,163,0.28) ${(isMuted ? 0 : volume) * 100}%)`,
               }}
             />
           </div>
@@ -363,7 +415,7 @@ export const PlayerBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsNowPlayingOpen(true)}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-full text-xs font-bold text-[#22242B] dark:text-zinc-200 bg-[#F7F8FA] dark:bg-zinc-800 hover:bg-[#E5F8F3] hover:text-[#28A88F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {currentItem.lyrics ? 'متن و صف' : 'صف پخش'}
           </button>

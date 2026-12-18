@@ -2,36 +2,63 @@ import type { LyricLine } from '../types/radio';
 
 export function parseLrcLyrics(raw: string | null | undefined): LyricLine[] {
   if (!raw || !raw.trim()) return [];
-  const lines = raw.split(/\r?\n/);
+  const normalized = raw.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
+  const lines = normalized.split(/\r?\n/);
+
+  let offsetSeconds = 0;
+  for (const line of lines) {
+    const offsetMatch = line.trim().match(/^\[offset:\s*([+-]?\d+)\s*\]$/i);
+    if (offsetMatch) {
+      offsetSeconds = parseInt(offsetMatch[1], 10) / 1000;
+      break;
+    }
+  }
+
   const parsed: LyricLine[] = [];
-  const timeRegex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+  // Supports [mm:ss], [mm:ss.xx], [mm:ss.xxx], [mm:ss:xx], [hh:mm:ss.xx]
+  const timeRegex = /\[\s*(?:(\d{1,2}):)?(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\s*\]/g;
+  const inlineWordTagRegex = /<\s*\d{1,3}:\d{2}(?:[.:]\d{1,3})?\s*>/g;
 
   for (const line of lines) {
+    const trimmedLine = line.trim();
+    if (!trimmedLine) continue;
+    if (/^\[(ti|ar|al|au|by|length|re|ve|offset):/i.test(trimmedLine)) continue;
+
     const timestamps: number[] = [];
     let match: RegExpExecArray | null;
     timeRegex.lastIndex = 0;
 
     while ((match = timeRegex.exec(line)) !== null) {
-      const minutes = parseInt(match[1], 10);
-      const seconds = parseInt(match[2], 10);
-      const msRaw = match[3] || '0';
+      const hours = match[1] ? parseInt(match[1], 10) : 0;
+      const minutes = parseInt(match[2], 10);
+      const seconds = parseInt(match[3], 10);
+      const msRaw = match[4] || '0';
       const ms = parseInt(msRaw.padEnd(3, '0').slice(0, 3), 10);
-      timestamps.push(minutes * 60 + seconds + ms / 1000);
+      const t = Math.max(0, hours * 3600 + minutes * 60 + seconds + ms / 1000 + offsetSeconds);
+      timestamps.push(t);
     }
 
-    const text = line.replace(timeRegex, '').trim();
+    const text = line
+      .replace(timeRegex, '')
+      .replace(inlineWordTagRegex, '')
+      .trim();
+
     if (!text) continue;
 
     if (timestamps.length > 0) {
       for (const t of timestamps) {
         parsed.push({ time: t, text });
       }
-    } else if (!/^\[(ti|ar|al|by|offset):/i.test(line.trim())) {
+    } else {
       parsed.push({ time: -1, text });
     }
   }
 
   return parsed.sort((a, b) => a.time - b.time);
+}
+
+export function hasTimedLyrics(lines: LyricLine[]): boolean {
+  return lines.some((line) => line.time >= 0);
 }
 
 export function formatDuration(seconds: number | null | undefined): string {

@@ -4,45 +4,62 @@ import { usePlayer } from '../context/PlayerContext';
 import {
   chapterToPlayable,
   episodeToPlayable,
+  fetchAlbumDetail,
   fetchArtistDetail,
+  fetchArtistTracksPage,
   fetchAudiobookDetail,
   fetchGenreDetail,
   fetchPlaylistDetail,
   fetchPodcastDetail,
   trackToPlayable,
 } from '../services/radioApi';
-import type { DetailView, PlayableItem, RadioArtist } from '../types/radio';
+import type { DetailView, PlayableItem, RadioAlbum, RadioArtist, RadioChannel } from '../types/radio';
 import { formatPersianCount } from '../utils/lyrics';
 import { Artwork } from './Artwork';
+import { ChannelBannerCard, ChannelBannerHero } from './ChannelBanner';
 import { TrackRow } from './TrackRow';
 
 interface DetailPanelProps {
   detail: DetailView;
   onBack: () => void;
-  onOpenArtist: (slug: string, name: string) => void;
+  onOpenDetail: (detail: DetailView) => void;
 }
 
-export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpenArtist }) => {
+export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpenDetail }) => {
   const { playItem } = usePlayer();
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState(detail.title);
   const [subtitle, setSubtitle] = useState<string>('');
   const [description, setDescription] = useState<string | null>(null);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [mosaic, setMosaic] = useState<string[] | undefined>(undefined);
+  const [playlistChannel, setPlaylistChannel] = useState<RadioChannel | null>(
+    detail.type === 'playlist' ? detail.channel ?? null : null
+  );
+  const [childPlaylists, setChildPlaylists] = useState<RadioChannel[]>([]);
   const [items, setItems] = useState<PlayableItem[]>([]);
+  const [albums, setAlbums] = useState<RadioAlbum[]>([]);
   const [similarArtists, setSimilarArtists] = useState<RadioArtist[]>([]);
+  const [artistTracksPage, setArtistTracksPage] = useState(1);
+  const [artistTracksHasMore, setArtistTracksHasMore] = useState(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadingMore(false);
     setError(null);
     setItems([]);
+    setChildPlaylists([]);
+    setAlbums([]);
     setSimilarArtists([]);
+    setArtistTracksPage(1);
+    setArtistTracksHasMore(false);
     setDescription(null);
     setCoverUrl(null);
     setMosaic(undefined);
+    setPlaylistChannel(detail.type === 'playlist' ? detail.channel ?? null : null);
     setTitle(detail.title);
     setSubtitle('');
 
@@ -51,6 +68,8 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
         if (detail.type === 'playlist') {
           const data = await fetchPlaylistDetail(detail.slug);
           if (!active) return;
+          setPlaylistChannel(data.channel);
+          setChildPlaylists(data.children);
           setTitle(data.channel.name || detail.title);
           setSubtitle(
             [data.channel.style, `${formatPersianCount(data.tracks.length)} قطعه`]
@@ -69,14 +88,38 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
             [
               data.tracks_count ? `${formatPersianCount(data.tracks_count)} آهنگ` : null,
               data.albums_count ? `${formatPersianCount(data.albums_count)} آلبوم` : null,
+              data.singles_count ? `${formatPersianCount(data.singles_count)} تک‌آهنگ` : null,
             ]
               .filter(Boolean)
               .join(' · ')
           );
           setDescription(data.bio || null);
           setCoverUrl(data.image_url || null);
-          setItems((data.tracks || []).map(trackToPlayable));
+          const initialTracks = (data.tracks || []).map(trackToPlayable);
+          setItems(initialTracks);
+          setAlbums([...(data.albums || []), ...(data.singles || [])]);
           setSimilarArtists(data.similar_artists || []);
+          setArtistTracksPage(data.tracks_meta?.page ?? 1);
+          setArtistTracksHasMore(
+            Boolean(data.tracks_meta?.has_more) ||
+              (typeof data.tracks_count === 'number' && data.tracks_count > initialTracks.length)
+          );
+        } else if (detail.type === 'album') {
+          const data = await fetchAlbumDetail(detail.slug);
+          if (!active) return;
+          setTitle(data.title || detail.title);
+          const artistNames = data.artists?.map((a) => a.name).join('، ');
+          setSubtitle(
+            [
+              artistNames,
+              `${formatPersianCount(data.tracks?.length || data.tracks_count || 0)} قطعه`,
+              data.released_at ? data.released_at.slice(0, 4) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          );
+          setCoverUrl(data.image_url || null);
+          setItems((data.tracks || []).map(trackToPlayable));
         } else if (detail.type === 'podcast') {
           const data = await fetchPodcastDetail(detail.slug);
           if (!active) return;
@@ -129,6 +172,27 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
     };
   }, [detail]);
 
+  const handleLoadMoreArtistTracks = async () => {
+    if (detail.type !== 'artist' || loadingMore || !artistTracksHasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = artistTracksPage + 1;
+      const res = await fetchArtistTracksPage(detail.slug, nextPage, 50);
+      const mapped = res.tracks.map(trackToPlayable);
+      setItems((prev) => {
+        const seen = new Set(prev.map((p) => p.uid));
+        const unique = mapped.filter((m) => !seen.has(m.uid));
+        return [...prev, ...unique];
+      });
+      setArtistTracksPage(nextPage);
+      setArtistTracksHasMore(res.hasMore && res.tracks.length > 0);
+    } catch {
+      setArtistTracksHasMore(false);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const handlePlayAll = () => {
     if (items.length > 0) {
       playItem(items[0], items);
@@ -141,8 +205,11 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
     playItem(shuffled[0], shuffled);
   };
 
+  const openArtist = (slug: string, name: string) =>
+    onOpenDetail({ type: 'artist', slug, title: name });
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <button
         type="button"
         onClick={onBack}
@@ -152,91 +219,200 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
         <span>بازگشت</span>
       </button>
 
-      {/* Editorial Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6 pb-6 border-b border-zinc-200/80 dark:border-zinc-800/80">
-        <div className="w-40 h-40 sm:w-48 sm:h-48 shrink-0">
-          <Artwork
-            src={coverUrl}
-            mosaic={mosaic}
-            alt={title}
-            className="w-full h-full shadow-xl shadow-black/20"
-            rounded={detail.type === 'artist' ? 'rounded-full' : 'rounded-2xl'}
-          />
-        </div>
+      {/* Dedicated Bespoke Hero Banner for Playlists, or Editorial Header for other entities */}
+      {detail.type === 'playlist' && playlistChannel ? (
+        <ChannelBannerHero
+          channel={playlistChannel}
+          tracksCount={items.length}
+          childrenCount={childPlaylists.length}
+          onPlayAll={handlePlayAll}
+          onShufflePlay={handleShufflePlay}
+          onOpenParent={(parent) =>
+            onOpenDetail({ type: 'playlist', slug: parent.slug, title: parent.name })
+          }
+        />
+      ) : (
+        <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6 pb-6 border-b border-[#EEEEF2] dark:border-zinc-800/80">
+          <div className="w-40 h-40 sm:w-48 sm:h-48 shrink-0">
+            <Artwork
+              src={coverUrl}
+              mosaic={mosaic}
+              alt={title}
+              className="w-full h-full shadow-xl shadow-black/15"
+              rounded={detail.type === 'artist' ? 'rounded-full' : 'rounded-3xl'}
+            />
+          </div>
 
-        <div className="min-w-0 flex-1 space-y-3">
-          <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">
-            {detail.type === 'playlist'
-              ? 'پلی‌لیست رادیو صالح‌بازار'
-              : detail.type === 'artist'
-              ? 'هنرمند'
-              : detail.type === 'podcast'
-              ? 'پادکست'
-              : detail.type === 'audiobook'
-              ? 'کتاب صوتی'
-              : 'سبک موسیقی'}
-          </p>
-          <h1 className="text-2xl sm:text-4xl font-extrabold text-zinc-900 dark:text-zinc-50 [text-wrap:balance]">
-            {title}
-          </h1>
-          {subtitle && (
-            <p className="text-sm text-zinc-500 dark:text-zinc-400">{subtitle}</p>
-          )}
-          {description && (
-            <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed max-w-2xl line-clamp-3">
-              {description}
+          <div className="min-w-0 flex-1 space-y-3">
+            <p className="text-xs font-bold text-[#39C9AD]">
+              {detail.type === 'playlist'
+                ? 'پلی‌لیست radiosali'
+                : detail.type === 'artist'
+                ? 'هنرمند'
+                : detail.type === 'album'
+                ? 'آلبوم موسیقی'
+                : detail.type === 'podcast'
+                ? 'پادکست'
+                : detail.type === 'audiobook'
+                ? 'کتاب صوتی'
+                : 'سبک موسیقی'}
             </p>
-          )}
+            <h1 className="text-2xl sm:text-4xl font-extrabold text-[#22242B] dark:text-zinc-50 [text-wrap:balance]">
+              {title}
+            </h1>
+            {subtitle && <p className="text-sm text-[#9297A3] dark:text-zinc-400">{subtitle}</p>}
+            {description && (
+              <p className="text-sm text-[#22242B]/80 dark:text-zinc-300 leading-relaxed max-w-2xl line-clamp-3">
+                {description}
+              </p>
+            )}
 
-          {items.length > 0 && (
-            <div className="flex items-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={handlePlayAll}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-zinc-950 hover:bg-amber-400 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-zinc-950" />
-                <span>پخش همه</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleShufflePlay}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-zinc-300 dark:border-zinc-700 px-4 py-2.5 text-sm font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Shuffle className="w-4 h-4" />
-                <span>پخش تصادفی</span>
-              </button>
-            </div>
-          )}
+            {items.length > 0 && (
+              <div className="flex items-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handlePlayAll}
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-[#39C9AD] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#54D5BD] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-[#39C9AD]/25"
+                >
+                  <Play className="w-4 h-4 fill-white" />
+                  <span>پخش همه</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShufflePlay}
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 px-5 py-2.5 text-sm font-bold text-[#8171D9] dark:text-[#B5A9F4] hover:bg-[#E4DEFA] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Shuffle className="w-4 h-4" />
+                  <span>پخش تصادفی</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Loading / Error / Track List */}
+      {/* Loading / Error / Sub-Playlists & Tracks */}
       {loading ? (
-        <div className="py-16 flex items-center justify-center gap-2.5 text-sm text-zinc-500 dark:text-zinc-400">
-          <Loader2 className="w-5 h-5 animate-spin text-amber-500" />
-          <span>در حال دریافت فهرست از رادیو صالح‌بازار...</span>
+        <div className="py-16 flex items-center justify-center gap-2.5 text-sm text-[#9297A3]">
+          <Loader2 className="w-5 h-5 animate-spin text-[#39C9AD]" />
+          <span>در حال دریافت فهرست از radiosali...</span>
         </div>
       ) : error ? (
         <div className="rounded-2xl bg-red-500/10 border border-red-500/20 p-5 text-sm text-red-600 dark:text-red-400">
           {error}
         </div>
-      ) : items.length === 0 ? (
-        <p className="py-14 text-center text-sm text-zinc-500 dark:text-zinc-400">
-          هیچ قطعه‌ای برای نمایش در این بخش یافت نشد.
-        </p>
       ) : (
-        <div className="space-y-1">
-          {items.map((item, idx) => (
-            <TrackRow
-              key={`${item.uid}-${idx}`}
-              item={item}
-              index={idx}
-              queue={items}
-              onArtistClick={onOpenArtist}
-            />
-          ))}
-        </div>
+        <>
+          {/* Child Sub-Playlists Grid (for Parent Hubs) */}
+          {childPlaylists.length > 0 && (
+            <section className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+                  پلی‌لیست‌های زیرمجموعه ({formatPersianCount(childPlaylists.length)})
+                </h2>
+                <span className="text-xs text-[#9297A3]">
+                  برای مشاهده قطعات هر زیرمجموعه روی آن کلیک کنید
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {childPlaylists.map((child) => (
+                  <ChannelBannerCard
+                    key={child.id}
+                    channel={child}
+                    onClick={() =>
+                      onOpenDetail({
+                        type: 'playlist',
+                        slug: child.slug,
+                        title: child.name,
+                        channel: child,
+                      })
+                    }
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {items.length > 0 && (
+            <section className="space-y-3">
+              {(detail.type === 'artist' || childPlaylists.length > 0) && (
+                <h2 className="text-lg font-extrabold text-[#22242B] dark:text-zinc-100">
+                  آهنگ‌ها ({formatPersianCount(items.length)})
+                </h2>
+              )}
+              <div className="rounded-3xl rs-card p-3 sm:p-4 space-y-1">
+                {items.map((item, idx) => (
+                  <TrackRow
+                    key={`${item.uid}-${idx}`}
+                    item={item}
+                    index={idx}
+                    queue={items}
+                    onArtistClick={openArtist}
+                  />
+                ))}
+              </div>
+
+              {detail.type === 'artist' && artistTracksHasMore && (
+                <div className="pt-3 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleLoadMoreArtistTracks}
+                    disabled={loadingMore}
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-full rs-card px-6 py-2.5 text-sm font-bold text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {loadingMore && <Loader2 className="w-4 h-4 animate-spin text-[#39C9AD]" />}
+                    <span>نمایش آهنگ‌های بیشتر</span>
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {items.length === 0 && albums.length === 0 && childPlaylists.length === 0 && (
+            <p className="py-14 text-center text-sm text-[#9297A3]">
+              هیچ قطعه‌ای برای نمایش در این بخش یافت نشد.
+            </p>
+          )}
+
+          {/* Artist Albums & Singles */}
+          {albums.length > 0 && (
+            <section className="pt-6 border-t border-[#EEEEF2] dark:border-zinc-800/80 space-y-4">
+              <h2 className="text-lg font-extrabold text-[#22242B] dark:text-zinc-100">
+                آلبوم‌ها و تک‌آهنگ‌ها ({formatPersianCount(albums.length)})
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                {albums.map((alb) => (
+                  <button
+                    key={alb.id}
+                    type="button"
+                    onClick={() =>
+                      onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
+                    }
+                    className="group text-right rounded-2xl p-3 rs-card hover:border-[#39C9AD]/50 transition-all cursor-pointer"
+                  >
+                    <Artwork
+                      src={alb.image_url}
+                      alt={alb.title}
+                      className="w-full aspect-square mb-2.5 group-hover:scale-[1.03] transition-transform"
+                      rounded="rounded-xl"
+                    />
+                    <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
+                      {alb.title}
+                    </p>
+                    <p className="text-xs text-[#9297A3] mt-0.5 truncate">
+                      {alb.is_single
+                        ? 'تک‌آهنگ'
+                        : alb.tracks_count
+                        ? `${formatPersianCount(alb.tracks_count)} قطعه`
+                        : 'آلبوم'}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
       )}
 
       {/* Similar Artists */}
@@ -250,7 +426,7 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
               <button
                 key={artist.id}
                 type="button"
-                onClick={() => onOpenArtist(artist.slug, artist.name)}
+                onClick={() => openArtist(artist.slug, artist.name)}
                 className="group text-center space-y-2 cursor-pointer"
               >
                 <Artwork

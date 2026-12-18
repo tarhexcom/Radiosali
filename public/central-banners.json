@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "slots": {
+    "home_pair_1": {
+      "slotId": "home_pair_1",
+      "enabled": true,
+      "label": "جایگاه تبلیغاتی ۰۱",
+      "title": "فروشگاه اینترنتی صالح بازار",
+      "subtitle": "خرید مطمئن کالاهای برگزیده با ارسال سریع و تخفیف‌های روزانه",
+      "ctaText": "مشاهده فروشگاه",
+      "linkUrl": "https://salehbazar.com",
+      "imageUrl": null,
+      "variant": "mint",
+      "dimensions": "600x200"
+    },
+    "home_pair_2": {
+      "slotId": "home_pair_2",
+      "enabled": true,
+      "label": "جایگاه تبلیغاتی ۰۲",
+      "title": "رادیو زنده ۲۴ ساعته سالی",
+      "subtitle": "همراه همیشگی لحظه‌های شما با پخش زنده کانال‌های اختصاصی",
+      "ctaText": "شنیدن رادیو زنده",
+      "linkUrl": null,
+      "targetTab": "live",
+      "imageUrl": null,
+      "variant": "purple",
+      "dimensions": "600x200"
+    },
+    "home_sidebar": {
+      "slotId": "home_sidebar",
+      "enabled": true,
+      "label": "جایگاه بنر ستونی",
+      "title": "پادکست‌ها و کتاب‌های صوتی",
+      "subtitle": "مجموعه شنیدنی‌های برگزیده فارسی",
+      "ctaText": "مرور کتابخانه صوتی",
+      "linkUrl": null,
+      "targetTab": "spoken",
+      "imageUrl": null,
+      "variant": "purple",
+      "dimensions": "360x260"
+    },
+    "home_mid_wide": {
+      "slotId": "home_mid_wide",
+      "enabled": true,
+      "label": "جایگاه بنر عریض میانی",
+      "title": "معرفی برند و کمپین شما در رادیوسالی",
+      "subtitle": "نمایش بنر اختصاصی در صفحه نخست و صفحات کشف موسیقی از طریق موتور مرکزی تبلیغات",
+      "ctaText": "اطلاعات بیشتر",
+      "linkUrl": "https://salehbazar.com",
+      "imageUrl": null,
+      "variant": "mint",
+      "dimensions": "1200x160"
+    }
+  }
+}

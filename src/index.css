@@ -5,6 +5,16 @@
   :root {
     font-family: "Vazirmatn", system-ui, -apple-system, sans-serif;
     color-scheme: light;
+    --rs-mint: #39C9AD;
+    --rs-teal: #54D5BD;
+    --rs-mint-soft: #E5F8F3;
+    --rs-purple: #8171D9;
+    --rs-purple-soft: #F0EDFC;
+    --rs-bg: #FFFFFF;
+    --rs-surface: #F7F8FA;
+    --rs-text: #22242B;
+    --rs-muted: #9297A3;
+    --rs-divider: #EEEEF2;
   }
 
   .dark {
@@ -22,7 +32,20 @@
   }
 }
 
-/* Custom sleek range input for audio scrubber & volume */
+/* Soft floating elevation card surface matching light-first Mint & White design system */
+.rs-card {
+  background-color: #ffffff;
+  border: 1px solid #eeeef2;
+  box-shadow: 0 4px 20px rgba(34, 36, 43, 0.04);
+}
+
+.dark .rs-card {
+  background-color: #13161d;
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+
+/* Custom sleek range input for audio scrubber & volume (Mint Green #39C9AD) */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -41,10 +64,10 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 9999px;
-  background: #f59e0b;
+  background: #39C9AD;
   border: 2px solid #ffffff;
   margin-top: -5px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 4px rgba(34, 36, 43, 0.25);
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 

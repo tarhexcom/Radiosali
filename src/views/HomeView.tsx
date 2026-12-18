@@ -1,226 +1,532 @@
-import React from 'react';
-import { ChevronLeft, Pause, Play, Radio } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  Disc3,
+  Flame,
+  Guitar,
+  Headphones,
+  Mic,
+  Music2,
+  Pause,
+  Play,
+  Shuffle,
+  Sparkles,
+  User,
+  Waves,
+} from 'lucide-react';
 import { Artwork } from '../components/Artwork';
+import { BannerSlot } from '../components/BannerSlot';
+import { ChannelBannerCard } from '../components/ChannelBanner';
 import { TrackRow } from '../components/TrackRow';
 import { usePlayer } from '../context/PlayerContext';
 import { trackToPlayable } from '../services/radioApi';
 import type {
+  AppLanguage,
   AppTab,
+  BannerSlotId,
+  CentralBannerSlot,
   DetailView,
+  ExploreSection,
+  PlayableItem,
+  RadioAlbum,
   RadioArtist,
   RadioAudiobook,
   RadioChannel,
+  RadioGenre,
   RadioPodcast,
   RadioTrack,
 } from '../types/radio';
-import { formatPersianCount } from '../utils/lyrics';
+import { formatDuration } from '../utils/lyrics';
 
 interface HomeViewProps {
+  language: AppLanguage;
   liveChannels: RadioChannel[];
   playlists: RadioChannel[];
+  featuredTracks: RadioTrack[];
+  recentTracks: RadioTrack[];
   popularTracks: RadioTrack[];
+  albums: RadioAlbum[];
   artists: RadioArtist[];
+  genres: RadioGenre[];
   podcasts: RadioPodcast[];
   audiobooks: RadioAudiobook[];
+  bannerSlots: Partial<Record<BannerSlotId, CentralBannerSlot>>;
   onNavigateTab: (tab: AppTab) => void;
+  onNavigateExplore: (section: ExploreSection) => void;
+  onSelectGenre: (genreSlug: string) => void;
   onOpenDetail: (detail: DetailView) => void;
 }
 
+interface CategoryShortcut {
+  id: string;
+  labelFa: string;
+  labelEn: string;
+  icon: React.ComponentType<{ className?: string }>;
+  circleClass: string;
+  action: 'playlist' | 'genre' | 'spoken' | 'explore';
+  target: string;
+}
+
+const CATEGORY_SHORTCUTS: CategoryShortcut[] = [
+  {
+    id: 'pop',
+    labelFa: 'پاپ',
+    labelEn: 'Pop',
+    icon: Flame,
+    circleClass: 'bg-[#E5F8F3] text-[#28A88F] dark:bg-[#39C9AD]/18 dark:text-[#54D5BD]',
+    action: 'playlist',
+    target: 'pop',
+  },
+  {
+    id: 'rock',
+    labelFa: 'راک',
+    labelEn: 'Rock',
+    icon: Guitar,
+    circleClass: 'bg-[#F0EDFC] text-[#8171D9] dark:bg-[#8171D9]/20 dark:text-[#A89CF0]',
+    action: 'playlist',
+    target: 'rock',
+  },
+  {
+    id: 'classical',
+    labelFa: 'کلاسیک',
+    labelEn: 'Classical',
+    icon: Music2,
+    circleClass: 'bg-[#FEF3C7] text-[#D97706] dark:bg-amber-500/18 dark:text-amber-300',
+    action: 'genre',
+    target: 'classical',
+  },
+  {
+    id: 'traditional',
+    labelFa: 'سنتی',
+    labelEn: 'Traditional',
+    icon: Sparkles,
+    circleClass: 'bg-[#E5F8F3] text-[#28A88F] dark:bg-[#39C9AD]/18 dark:text-[#54D5BD]',
+    action: 'playlist',
+    target: 'sonati',
+  },
+  {
+    id: 'electronic',
+    labelFa: 'الکترونیک',
+    labelEn: 'Electronic',
+    icon: Waves,
+    circleClass: 'bg-[#E0F2FE] text-[#0284C7] dark:bg-sky-500/18 dark:text-sky-300',
+    action: 'genre',
+    target: 'electronic',
+  },
+  {
+    id: 'jazz',
+    labelFa: 'جاز',
+    labelEn: 'Jazz',
+    icon: Disc3,
+    circleClass: 'bg-[#F0EDFC] text-[#8171D9] dark:bg-[#8171D9]/20 dark:text-[#A89CF0]',
+    action: 'genre',
+    target: 'jazz',
+  },
+  {
+    id: 'relaxing',
+    labelFa: 'آرامش',
+    labelEn: 'Relaxing',
+    icon: Headphones,
+    circleClass: 'bg-[#E5F8F3] text-[#28A88F] dark:bg-[#39C9AD]/18 dark:text-[#54D5BD]',
+    action: 'playlist',
+    target: 'relax',
+  },
+  {
+    id: 'podcasts',
+    labelFa: 'پادکست',
+    labelEn: 'Podcasts',
+    icon: Mic,
+    circleClass: 'bg-[#F0EDFC] text-[#8171D9] dark:bg-[#8171D9]/20 dark:text-[#A89CF0]',
+    action: 'spoken',
+    target: 'spoken',
+  },
+];
+
 export const HomeView: React.FC<HomeViewProps> = ({
+  language,
   liveChannels,
   playlists,
+  featuredTracks,
+  recentTracks,
   popularTracks,
+  albums,
   artists,
+  genres,
   podcasts,
   audiobooks,
+  bannerSlots,
   onNavigateTab,
+  onNavigateExplore,
+  onSelectGenre,
   onOpenDetail,
 }) => {
-  const { currentItem, isPlaying, playLiveChannel, togglePlay } = usePlayer();
+  const {
+    currentItem,
+    isPlaying,
+    recentItems,
+    playItem,
+    playLiveChannel,
+    togglePlay,
+    openArtistProfile,
+  } = usePlayer();
 
-  const heroChannel = liveChannels[0];
-  const isHeroPlaying =
-    heroChannel && currentItem?.uid === `live:${heroChannel.slug}` && isPlaying;
-  const popularPlayables = popularTracks.map(trackToPlayable);
+  const [heroIdx, setHeroIdx] = useState(0);
+  const liveRailRef = useRef<HTMLDivElement | null>(null);
+  const artistsRailRef = useRef<HTMLDivElement | null>(null);
+  const isFa = language === 'fa';
+
+  // Combine latest selected tracks (/home/featured + /tracks/recent) for the Hero
+  const heroTracks = useMemo<PlayableItem[]>(() => {
+    const merged: RadioTrack[] = [];
+    const seen = new Set<number>();
+    for (const t of [...featuredTracks, ...recentTracks, ...popularTracks]) {
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        merged.push(t);
+      }
+    }
+    return merged.slice(0, 8).map(trackToPlayable);
+  }, [featuredTracks, recentTracks, popularTracks]);
+
+  const activeHeroTrack = heroTracks[heroIdx] || heroTracks[0] || null;
+  const isHeroPlaying = Boolean(
+    activeHeroTrack && currentItem?.uid === activeHeroTrack.uid && isPlaying
+  );
+
+  const popularPlayables = useMemo(() => popularTracks.map(trackToPlayable), [popularTracks]);
+  const parentPlaylists = useMemo(() => playlists.filter((p) => !p.parent_id), [playlists]);
+
+  const spotlightHubs = useMemo(() => {
+    const hubs = parentPlaylists.filter((p) => (p.children_count || 0) > 0 || p.has_children);
+    return (hubs.length >= 2 ? hubs : parentPlaylists).slice(0, 2);
+  }, [parentPlaylists]);
+
+  const shelfPlaylists = useMemo(() => {
+    const spotlightIds = new Set(spotlightHubs.map((h) => h.id));
+    return parentPlaylists.filter((p) => !spotlightIds.has(p.id)).slice(0, 8);
+  }, [parentPlaylists, spotlightHubs]);
+
+  const cleanGenres = useMemo(
+    () => genres.filter((g) => g.name && !g.name.toLowerCase().startsWith('lang:')).slice(0, 8),
+    [genres]
+  );
+
+  const handleCategoryClick = (cat: CategoryShortcut) => {
+    if (cat.action === 'spoken') {
+      onNavigateTab('spoken');
+      return;
+    }
+    if (cat.action === 'playlist') {
+      const matched = playlists.find((p) => p.slug.toLowerCase() === cat.target);
+      if (matched) {
+        onOpenDetail({
+          type: 'playlist',
+          slug: matched.slug,
+          title: matched.name,
+          channel: matched,
+        });
+        return;
+      }
+      onNavigateExplore('categories');
+      return;
+    }
+    if (cat.action === 'genre') {
+      onSelectGenre(cat.target);
+      return;
+    }
+    onNavigateExplore('categories');
+  };
+
+  const handlePlayPopularAll = () => {
+    if (popularPlayables.length > 0) {
+      playItem(popularPlayables[0], popularPlayables);
+    }
+  };
+
+  const handleShufflePopular = () => {
+    if (popularPlayables.length === 0) return;
+    const shuffled = [...popularPlayables].sort(() => Math.random() - 0.5);
+    playItem(shuffled[0], shuffled);
+  };
+
+  const scrollRail = (ref: React.RefObject<HTMLDivElement | null>, direction: 'prev' | 'next') => {
+    if (!ref.current) return;
+    const delta = isFa ? (direction === 'next' ? -340 : 340) : direction === 'next' ? 340 : -340;
+    ref.current.scrollBy({ left: delta, behavior: 'smooth' });
+  };
 
   return (
-    <div className="space-y-10">
-      {/* Focal Anchor Hero: Featured Live Broadcast */}
-      {heroChannel && (
-        <section className="relative overflow-hidden rounded-3xl bg-[#121620] text-white min-h-[260px] sm:min-h-[300px] flex items-end shadow-lg">
-          <div className="absolute inset-0">
-            <Artwork
-              src={heroChannel.banner_url}
-              alt={heroChannel.name}
-              className="w-full h-full"
-              rounded="rounded-none"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D11] via-[#0B0D11]/70 to-[#0B0D11]/25" />
-            <div className="absolute inset-0 bg-gradient-to-l from-[#0B0D11]/85 via-[#0B0D11]/35 to-transparent" />
-          </div>
+    <div className="space-y-8">
+      {/* Circular Category Shortcuts (No greeting / no stats) */}
+      <section aria-label={isFa ? 'دسته‌بندی‌های سریع' : 'Music Categories'} className="space-y-3">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-base sm:text-lg font-extrabold text-[#22242B] dark:text-zinc-100">
+            {isFa ? 'دسته‌بندی موسیقی' : 'Categories'}
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigateExplore('categories')}
+            className="text-xs font-bold text-[#39C9AD] hover:text-[#28A88F] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span>{isFa ? 'همه دسته‌ها' : 'All Categories'}</span>
+            <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+          </button>
+        </div>
 
-          <div className="relative z-10 w-full p-6 sm:p-8 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-            <div className="max-w-xl space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
-                <Radio className="w-4 h-4 shrink-0" />
-                <span>پخش زنده رادیو صالح‌بازار</span>
-                {heroChannel.style && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-zinc-300 font-normal">{heroChannel.style}</span>
-                  </>
-                )}
-              </div>
+        <div className="grid grid-cols-4 sm:grid-cols-8 gap-3 sm:gap-4">
+          {CATEGORY_SHORTCUTS.map((cat) => {
+            const Icon = cat.icon;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => handleCategoryClick(cat)}
+                className="group flex flex-col items-center gap-2 py-1 cursor-pointer"
+              >
+                <span
+                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center shadow-[0_4px_14px_rgba(34,36,43,0.05)] group-hover:scale-105 transition-transform duration-200 ${cat.circleClass}`}
+                >
+                  <Icon className="w-6 h-6" />
+                </span>
+                <span className="text-xs font-semibold text-[#22242B] dark:text-zinc-200 group-hover:text-[#39C9AD] transition-colors whitespace-nowrap">
+                  {isFa ? cat.labelFa : cat.labelEn}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white [text-wrap:balance]">
-                {heroChannel.name}
-              </h1>
+      {/* HERO SECTION: Latest Featured / Selected Music */}
+      {activeHeroTrack && (
+        <section
+          aria-label={isFa ? 'جدیدترین موزیک‌های منتخب' : 'Latest Featured Music'}
+          className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#28A88F] via-[#39C9AD] to-[#8171D9] text-white shadow-[0_14px_40px_rgba(57,201,173,0.24)]"
+        >
+          <div className="p-5 sm:p-7 lg:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            {/* Active Featured Track Details */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-5 min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() =>
+                  isHeroPlaying
+                    ? togglePlay()
+                    : playItem(activeHeroTrack, heroTracks)
+                }
+                className="relative w-36 h-36 sm:w-44 sm:h-44 shrink-0 rounded-2xl overflow-hidden shadow-2xl ring-2 ring-white/30 group cursor-pointer self-center sm:self-auto"
+              >
+                <Artwork
+                  src={activeHeroTrack.coverUrl}
+                  alt={activeHeroTrack.title}
+                  className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                  rounded="rounded-2xl"
+                />
+                <span className="absolute inset-0 bg-black/25 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                  <span className="w-12 h-12 rounded-full bg-white text-[#22242B] flex items-center justify-center shadow-lg">
+                    {isHeroPlaying ? (
+                      <Pause className="w-5 h-5 fill-[#22242B]" />
+                    ) : (
+                      <Play className="w-5 h-5 fill-[#22242B]" />
+                    )}
+                  </span>
+                </span>
+              </button>
 
-              {heroChannel.description && (
-                <p className="text-sm sm:text-base text-zinc-300 leading-relaxed line-clamp-2">
-                  {heroChannel.description}
-                </p>
-              )}
+              <div className="min-w-0 flex-1 space-y-3 text-center sm:text-right">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-sm text-[11px] font-bold">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{isFa ? 'جدیدترین موزیک منتخب' : 'Latest Featured Track'}</span>
+                </span>
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (currentItem?.uid === `live:${heroChannel.slug}`) {
-                      togglePlay();
-                    } else {
-                      playLiveChannel(heroChannel);
+                <div className="space-y-1">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold leading-tight truncate">
+                    {activeHeroTrack.title}
+                  </h1>
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-sm text-white/95">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openArtistProfile(activeHeroTrack.artist, activeHeroTrack.artistSlug)
+                      }
+                      className="inline-flex items-center gap-1.5 font-bold hover:underline cursor-pointer"
+                    >
+                      <User className="w-4 h-4 opacity-90" />
+                      <span>{activeHeroTrack.artist}</span>
+                    </button>
+                    {activeHeroTrack.subtitle && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-white/80 truncate">{activeHeroTrack.subtitle}</span>
+                      </>
+                    )}
+                    {activeHeroTrack.durationSeconds ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-num text-xs text-white/85">
+                          {formatDuration(activeHeroTrack.durationSeconds)}
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isHeroPlaying
+                        ? togglePlay()
+                        : playItem(activeHeroTrack, heroTracks)
                     }
-                  }}
-                  className="min-h-[46px] inline-flex items-center gap-2.5 rounded-xl bg-amber-500 px-6 py-2.5 text-sm font-bold text-zinc-950 hover:bg-amber-400 active:scale-[0.98] transition-all shadow-lg shadow-amber-500/20 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {isHeroPlaying ? (
-                    <>
-                      <Pause className="w-4 h-4 fill-zinc-950" />
-                      <span>توقف پخش زنده</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-4 h-4 fill-zinc-950" />
-                      <span>شروع پخش زنده</span>
-                    </>
-                  )}
-                </button>
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-white text-[#22242B] hover:bg-[#F7F8FA] px-6 py-2.5 text-sm font-extrabold shadow-lg transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {isHeroPlaying ? (
+                      <Pause className="w-4 h-4 fill-[#22242B]" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-[#22242B]" />
+                    )}
+                    <span>
+                      {isHeroPlaying
+                        ? isFa
+                          ? 'توقف پخش'
+                          : 'Pause'
+                        : isFa
+                        ? 'پخش موزیک'
+                        : 'Play Track'}
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('live')}
-                  className="min-h-[46px] inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/18 backdrop-blur-md px-4 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span>همه کانال‌های زنده</span>
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shuffled = [...heroTracks].sort(() => Math.random() - 0.5);
+                      if (shuffled.length > 0) playItem(shuffled[0], shuffled);
+                    }}
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-white/18 hover:bg-white/28 border border-white/25 px-4 py-2.5 text-xs font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span>{isFa ? 'پخش منتخب‌ها' : 'Shuffle Picks'}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Quick station switcher on desktop */}
-            {liveChannels.length > 1 && (
-              <div className="hidden lg:flex flex-col gap-2 w-64 shrink-0 bg-black/35 backdrop-blur-md rounded-2xl p-3 border border-white/10">
-                <p className="text-xs font-semibold text-zinc-400 px-2 pb-1">
-                  کانال‌های آماده پخش
+            {/* Latest Featured Music Selector Queue (right/left column inside Hero) */}
+            {heroTracks.length > 1 && (
+              <div className="lg:w-72 shrink-0 rounded-2xl bg-black/15 backdrop-blur-md border border-white/15 p-3 space-y-1.5">
+                <p className="px-1.5 text-[11px] font-bold text-white/85">
+                  {isFa ? 'تازه‌های منتخب دیگر' : 'More Selected Tracks'}
                 </p>
-                {liveChannels.slice(1, 4).map((ch) => {
-                  const active = currentItem?.uid === `live:${ch.slug}`;
-                  return (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() =>
-                        active ? togglePlay() : playLiveChannel(ch)
-                      }
-                      className={`flex items-center gap-2.5 p-2 rounded-xl text-right transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'hover:bg-white/10 text-zinc-100'
-                      }`}
-                    >
-                      <Artwork
-                        src={ch.banner_url}
-                        alt={ch.name}
-                        className="w-9 h-9 shrink-0"
-                        rounded="rounded-lg"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold truncate">{ch.name}</p>
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          {ch.style || 'رادیو زنده'}
-                        </p>
-                      </div>
-                      <Play className="w-3.5 h-3.5 shrink-0 fill-current opacity-80" />
-                    </button>
-                  );
-                })}
+                <div className="space-y-1 max-h-48 overflow-y-auto no-scrollbar">
+                  {heroTracks.slice(0, 5).map((tr, i) => {
+                    const selected = i === heroIdx;
+                    const playingThis = currentItem?.uid === tr.uid && isPlaying;
+                    return (
+                      <button
+                        key={tr.uid}
+                        type="button"
+                        onClick={() => {
+                          setHeroIdx(i);
+                          playItem(tr, heroTracks);
+                        }}
+                        className={`w-full flex items-center gap-2.5 p-1.5 rounded-xl text-right transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-white text-[#22242B]'
+                            : 'hover:bg-white/15 text-white'
+                        }`}
+                      >
+                        <Artwork
+                          src={tr.coverUrl}
+                          alt={tr.title}
+                          className="w-9 h-9 shrink-0"
+                          rounded="rounded-lg"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold truncate">{tr.title}</p>
+                          <p
+                            className={`text-[10px] truncate ${
+                              selected ? 'text-[#9297A3]' : 'text-white/75'
+                            }`}
+                          >
+                            {tr.artist}
+                          </p>
+                        </div>
+                        <span
+                          className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                            selected
+                              ? 'bg-[#39C9AD] text-white'
+                              : 'bg-white/15 text-white'
+                          }`}
+                        >
+                          {playingThis ? (
+                            <Pause className="w-3 h-3 fill-current" />
+                          ) : (
+                            <Play className="w-3 h-3 fill-current" />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
         </section>
       )}
 
-      {/* Live Radio Stations Strip */}
-      {liveChannels.length > 0 && (
+      {/* Recently Played Horizontal Shelf */}
+      {recentItems.length > 0 && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="text-xl font-extrabold text-zinc-900 dark:text-zinc-100">
-              کانال‌های رادیو زنده
-            </h2>
+            <div className="flex items-center gap-2">
+              <Clock3 className="w-5 h-5 text-[#8171D9] shrink-0" />
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+                {isFa ? 'اخیراً پخش شده' : 'Recently Played'}
+              </h2>
+            </div>
             <button
               type="button"
-              onClick={() => onNavigateTab('live')}
-              className="text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onNavigateTab('library')}
+              className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span>مشاهده همه</span>
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>{isFa ? 'کتابخانه من' : 'My Library'}</span>
+              <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {liveChannels.slice(0, 5).map((ch) => {
-              const isCurrent = currentItem?.uid === `live:${ch.slug}`;
-              const activePlaying = isCurrent && isPlaying;
+          <div className="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar">
+            {recentItems.slice(0, 10).map((item) => {
+              const active = currentItem?.uid === item.uid;
               return (
                 <button
-                  key={ch.id}
+                  key={item.uid}
                   type="button"
-                  onClick={() => (isCurrent ? togglePlay() : playLiveChannel(ch))}
-                  className={`group text-right rounded-2xl p-3 transition-colors border cursor-pointer ${
-                    isCurrent
-                      ? 'bg-amber-500/10 border-amber-500/40'
-                      : 'bg-white dark:bg-[#13161D] border-zinc-200/80 dark:border-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700'
+                  onClick={() => (active ? togglePlay() : playItem(item, recentItems))}
+                  className={`group w-36 sm:w-40 shrink-0 text-right rounded-2xl p-2.5 rs-card transition-all cursor-pointer ${
+                    active ? 'ring-2 ring-[#39C9AD]' : 'hover:border-[#39C9AD]/50'
                   }`}
                 >
-                  <div className="relative mb-3">
+                  <div className="relative overflow-hidden rounded-xl mb-2.5">
                     <Artwork
-                      src={ch.banner_url}
-                      mosaic={ch.banner_covers}
-                      alt={ch.name}
-                      className="w-full aspect-square"
+                      src={item.coverUrl}
+                      alt={item.title}
+                      className="w-full aspect-square group-hover:scale-[1.04] transition-transform duration-200"
                       rounded="rounded-xl"
                     />
-                    <div
-                      className={`absolute bottom-2.5 left-2.5 w-10 h-10 rounded-full bg-amber-500 text-zinc-950 flex items-center justify-center shadow-lg transition-all ${
-                        activePlaying
-                          ? 'opacity-100 scale-100'
-                          : 'opacity-90 group-hover:scale-105'
-                      }`}
-                    >
-                      {activePlaying ? (
-                        <Pause className="w-4 h-4 fill-zinc-950" />
+                    <span className="absolute bottom-2 left-2 w-8 h-8 rounded-full bg-[#39C9AD] text-white flex items-center justify-center shadow-md">
+                      {active && isPlaying ? (
+                        <Pause className="w-3.5 h-3.5 fill-white" />
                       ) : (
-                        <Play className="w-4 h-4 fill-zinc-950" />
+                        <Play className="w-3.5 h-3.5 fill-white" />
                       )}
-                    </div>
+                    </span>
                   </div>
-                  <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                    {ch.name}
+                  <p className="text-xs font-bold text-[#22242B] dark:text-zinc-100 truncate">
+                    {item.title}
                   </p>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                    {activePlaying ? 'در حال پخش زنده' : ch.style || 'کانال زنده'}
-                  </p>
+                  <p className="text-[11px] text-[#9297A3] truncate mt-0.5">{item.artist}</p>
                 </button>
               );
             })}
@@ -228,87 +534,342 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Curated Playlists */}
-      {playlists.length > 0 && (
+      {/* Central Banner Placements Between Columns (2-Column Slot Pair) */}
+      {(bannerSlots.home_pair_1?.enabled || bannerSlots.home_pair_2?.enabled) && (
+        <section
+          aria-label={isFa ? 'جایگاه بنرهای تبلیغاتی' : 'Advertising Banner Slots'}
+          className="grid grid-cols-1 md:grid-cols-2 gap-4"
+        >
+          <BannerSlot slot={bannerSlots.home_pair_1} onNavigateTab={onNavigateTab} />
+          <BannerSlot slot={bannerSlots.home_pair_2} onNavigateTab={onNavigateTab} />
+        </section>
+      )}
+
+      {/* Recommended Albums (2-Column Mobile -> 5-Column Desktop Floating Cards) */}
+      {albums.length > 0 && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="text-xl font-extrabold text-zinc-900 dark:text-zinc-100">
-              پلی‌لیست‌های برگزیده
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+              {isFa ? 'آلبوم‌های پیشنهادی' : 'Recommended Albums'}
             </h2>
+            <button
+              type="button"
+              onClick={() => onNavigateExplore('albums')}
+              className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>{isFa ? 'همه آلبوم‌ها' : 'All Albums'}</span>
+              <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+            </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {playlists.slice(0, 10).map((pl) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {albums.slice(0, 5).map((alb) => (
               <button
-                key={pl.id}
+                key={alb.id}
                 type="button"
                 onClick={() =>
-                  onOpenDetail({
-                    type: 'playlist',
-                    slug: pl.slug,
-                    title: pl.name,
-                    channel: pl,
-                  })
+                  onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
                 }
-                className="group text-right rounded-2xl p-3 bg-white dark:bg-[#13161D] border border-zinc-200/80 dark:border-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors cursor-pointer"
+                className="group text-right rounded-2xl p-2.5 rs-card hover:border-[#39C9AD]/60 transition-all cursor-pointer flex flex-col"
               >
-                <div className="mb-3 overflow-hidden rounded-xl">
+                <div className="relative overflow-hidden rounded-xl mb-2.5 bg-[#F7F8FA] dark:bg-[#1B202B]">
                   <Artwork
-                    src={pl.banner_url}
-                    mosaic={pl.banner_covers}
-                    alt={pl.name}
-                    className="w-full aspect-square group-hover:scale-[1.03] transition-transform duration-200"
+                    src={alb.image_url}
+                    alt={alb.title}
+                    className="w-full aspect-square group-hover:scale-[1.04] transition-transform duration-200"
                     rounded="rounded-xl"
                   />
                 </div>
-                <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                  {pl.name}
+                <p className="text-[13px] font-bold text-[#22242B] dark:text-zinc-100 truncate">
+                  {alb.title}
                 </p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                  {pl.style || 'پلی‌لیست منتخب'}
-                </p>
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#9297A3] truncate">
+                    {alb.artists?.[0]?.name || 'آلبوم'}
+                  </span>
+                  <span className="w-7 h-7 rounded-full bg-[#39C9AD] text-white flex items-center justify-center shrink-0 shadow-xs group-hover:bg-[#54D5BD] transition-colors">
+                    <Play className="w-3.5 h-3.5 fill-white" />
+                  </span>
+                </div>
               </button>
             ))}
           </div>
         </section>
       )}
 
-      {/* Popular Tracks */}
-      {popularPlayables.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-xl font-extrabold text-zinc-900 dark:text-zinc-100">
-              محبوب‌ترین آهنگ‌ها
-            </h2>
-            <span className="text-xs text-zinc-500 dark:text-zinc-400">
-              پربازدیدترین قطعات رادیو صالح‌بازار
-            </span>
-          </div>
+      {/* Broadcast Split: Popular Tracks Column + Genre Explorer & Column Ad Banner */}
+      {(popularPlayables.length > 0 || cleanGenres.length > 0) && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {popularPlayables.length > 0 && (
+            <div className="lg:col-span-8 rounded-3xl rs-card p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EEEEF2] dark:border-zinc-800/80">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+                    {isFa ? 'محبوب‌ترین آهنگ‌ها' : 'Popular Tracks'}
+                  </h2>
+                </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-6 gap-y-1">
-            {popularPlayables.slice(0, 12).map((item, idx) => (
-              <TrackRow
-                key={item.uid}
-                item={item}
-                index={idx}
-                queue={popularPlayables}
-                onArtistClick={(slug, name) =>
-                  onOpenDetail({ type: 'artist', slug, title: name })
-                }
-              />
-            ))}
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handlePlayPopularAll}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] px-4 py-2 text-xs font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-white" />
+                    <span>{isFa ? 'پخش همه' : 'Play All'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleShufflePopular}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 hover:bg-[#E4DEFA] px-4 py-2 text-xs font-bold text-[#8171D9] dark:text-[#B5A9F4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span>{isFa ? 'تصادفی' : 'Shuffle'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateExplore('tracks')}
+                    className="min-h-[40px] px-2 text-xs font-bold text-[#39C9AD] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>{isFa ? 'بیشتر' : 'More'}</span>
+                    <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                {popularPlayables.slice(0, 8).map((item, idx) => (
+                  <TrackRow
+                    key={item.uid}
+                    item={item}
+                    index={idx}
+                    queue={popularPlayables}
+                    onArtistClick={(slug, name) =>
+                      onOpenDetail({ type: 'artist', slug, title: name })
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Right/Left Column: Genres + Inter-column Ad Banner */}
+          <div className="lg:col-span-4 space-y-5">
+            {cleanGenres.length > 0 && (
+              <div className="rounded-3xl rs-card p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EEEEF2] dark:border-zinc-800/80">
+                  <div className="flex items-center gap-2">
+                    <span className="w-8 h-8 rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 text-[#8171D9] flex items-center justify-center shrink-0">
+                      <Disc3 className="w-4 h-4" />
+                    </span>
+                    <h3 className="text-base font-extrabold text-[#22242B] dark:text-zinc-100">
+                      {isFa ? 'ژانرهای منتخب' : 'Featured Genres'}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateExplore('categories')}
+                    className="text-xs font-bold text-[#39C9AD] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {isFa ? 'همه دسته‌ها' : 'See All'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {cleanGenres.map((genre) => (
+                    <button
+                      key={genre.slug}
+                      type="button"
+                      onClick={() => onSelectGenre(genre.slug)}
+                      className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#F7F8FA] dark:bg-zinc-900/70 hover:bg-[#E5F8F3] hover:text-[#28A88F] dark:hover:bg-[#39C9AD]/15 dark:hover:text-[#54D5BD] text-right text-xs font-bold text-[#22242B] dark:text-zinc-200 transition-colors truncate cursor-pointer"
+                    >
+                      {genre.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Central Column Ad Banner Slot */}
+            <BannerSlot slot={bannerSlots.home_sidebar} onNavigateTab={onNavigateTab} />
           </div>
         </section>
       )}
 
-      {/* Popular Artists */}
+      {/* Live Radio Broadcast Strip */}
+      {liveChannels.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+              {isFa ? 'کانال‌های رادیو زنده' : 'Live Radio Channels'}
+            </h2>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden md:flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => scrollRail(liveRailRef, 'prev')}
+                  aria-label="قبلی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollRail(liveRailRef, 'next')}
+                  aria-label="بعدی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('live')}
+                className="min-h-[38px] px-2 text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>{isFa ? 'نمای کامل' : 'View All'}</span>
+                <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={liveRailRef}
+            className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar"
+          >
+            {liveChannels.map((ch) => {
+              const isCurrent = currentItem?.uid === `live:${ch.slug}`;
+              return (
+                <div key={ch.id} className="w-[260px] sm:w-[276px] shrink-0 snap-start">
+                  <ChannelBannerCard
+                    channel={ch}
+                    isLive
+                    isActive={isCurrent}
+                    isPlaying={isCurrent && isPlaying}
+                    onClick={() => {
+                      if (isCurrent) {
+                        togglePlay();
+                      } else {
+                        playLiveChannel(ch);
+                      }
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Featured Playlists (Parent Hubs + Sub-Playlists) */}
+      {parentPlaylists.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+              {isFa ? 'پلی‌لیست‌های برگزیده' : 'Featured Playlists'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigateExplore('playlists')}
+              className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>{isFa ? 'همه و زیرمجموعه‌ها' : 'All & Sub-Playlists'}</span>
+              <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+            </button>
+          </div>
+
+          {spotlightHubs.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {spotlightHubs.map((hub) => (
+                <ChannelBannerCard
+                  key={`spot-${hub.id}`}
+                  channel={hub}
+                  layout="spotlight"
+                  onClick={() =>
+                    onOpenDetail({
+                      type: 'playlist',
+                      slug: hub.slug,
+                      title: hub.name,
+                      channel: hub,
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
+
+          {shelfPlaylists.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {shelfPlaylists.map((pl) => (
+                <ChannelBannerCard
+                  key={pl.id}
+                  channel={pl}
+                  onClick={() =>
+                    onOpenDetail({
+                      type: 'playlist',
+                      slug: pl.slug,
+                      title: pl.name,
+                      channel: pl,
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Wide Central Ad Banner Slot Between Playlists & Artists */}
+      {bannerSlots.home_mid_wide?.enabled && (
+        <section aria-label={isFa ? 'بنر میانی صفحه نخست' : 'Mid-page Banner Slot'}>
+          <BannerSlot
+            slot={bannerSlots.home_mid_wide}
+            layout="wide"
+            onNavigateTab={onNavigateTab}
+          />
+        </section>
+      )}
+
+      {/* Trending Artists Rail */}
       {artists.length > 0 && (
         <section className="space-y-4">
-          <h2 className="text-xl font-extrabold text-zinc-900 dark:text-zinc-100">
-            هنرمندان محبوب
-          </h2>
-          <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-            {artists.slice(0, 12).map((artist) => (
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+              {isFa ? 'هنرمندان محبوب' : 'Trending Artists'}
+            </h2>
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden md:flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => scrollRail(artistsRailRef, 'prev')}
+                  aria-label="قبلی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollRail(artistsRailRef, 'next')}
+                  aria-label="بعدی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateExplore('artists')}
+                className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>{isFa ? 'همه هنرمندان' : 'All Artists'}</span>
+                <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+              </button>
+            </div>
+          </div>
+
+          <div ref={artistsRailRef} className="flex gap-5 overflow-x-auto pb-2 no-scrollbar">
+            {artists.slice(0, 14).map((artist) => (
               <button
                 key={artist.id}
                 type="button"
@@ -317,22 +878,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 }
                 className="group w-28 sm:w-32 shrink-0 text-center space-y-2.5 cursor-pointer"
               >
-                <Artwork
-                  src={artist.image_url}
-                  alt={artist.name}
-                  className="w-28 h-28 sm:w-32 sm:h-32 group-hover:scale-[1.03] transition-transform duration-200"
-                  rounded="rounded-full"
-                />
-                <div>
-                  <p className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                    {artist.name}
-                  </p>
-                  {artist.tracks_count ? (
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      {formatPersianCount(artist.tracks_count)} قطعه
-                    </p>
-                  ) : null}
+                <div className="p-0.5 rounded-full ring-2 ring-[#EEEEF2] dark:ring-zinc-800 group-hover:ring-[#39C9AD] transition-colors">
+                  <Artwork
+                    src={artist.image_url}
+                    alt={artist.name}
+                    className="w-full aspect-square group-hover:scale-[1.03] transition-transform duration-200"
+                    rounded="rounded-full"
+                  />
                 </div>
+                <p className="text-xs sm:text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
+                  {artist.name}
+                </p>
               </button>
             ))}
           </div>
@@ -343,16 +899,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {(podcasts.length > 0 || audiobooks.length > 0) && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="text-xl font-extrabold text-zinc-900 dark:text-zinc-100">
-              پادکست‌ها و کتاب‌های صوتی
-            </h2>
+            <div className="flex items-center gap-2">
+              <Headphones className="w-5 h-5 text-[#8171D9] shrink-0" />
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+                {isFa ? 'پادکست‌ها و کتاب‌های صوتی' : 'Podcasts & Audiobooks'}
+              </h2>
+            </div>
             <button
               type="button"
               onClick={() => onNavigateTab('spoken')}
-              className="text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span>مشاهده همه</span>
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>{isFa ? 'مشاهده همه' : 'View All'}</span>
+              <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
             </button>
           </div>
 
@@ -364,21 +923,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() =>
                   onOpenDetail({ type: 'podcast', slug: pod.slug, title: pod.title })
                 }
-                className="group text-right rounded-2xl p-3 bg-white dark:bg-[#13161D] border border-zinc-200/80 dark:border-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors cursor-pointer"
+                className="group text-right rounded-2xl p-3 rs-card hover:border-[#8171D9]/50 transition-all cursor-pointer"
               >
                 <Artwork
                   src={pod.cover_url || pod.image}
                   alt={pod.title}
-                  className="w-full aspect-square mb-3"
+                  className="w-full aspect-square mb-3 group-hover:scale-[1.03] transition-transform duration-200"
                   rounded="rounded-xl"
                 />
-                <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
                   {pod.title}
                 </p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                  پادکست
-                  {pod.episode_count ? ` · ${formatPersianCount(pod.episode_count)} اپیزود` : ''}
-                </p>
+                <p className="text-xs text-[#9297A3] mt-1 truncate">پادکست</p>
               </button>
             ))}
 
@@ -389,21 +945,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() =>
                   onOpenDetail({ type: 'audiobook', slug: book.slug, title: book.title })
                 }
-                className="group text-right rounded-2xl p-3 bg-white dark:bg-[#13161D] border border-zinc-200/80 dark:border-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors cursor-pointer"
+                className="group text-right rounded-2xl p-3 rs-card hover:border-[#8171D9]/50 transition-all cursor-pointer"
               >
                 <Artwork
                   src={book.cover_url || book.image}
                   alt={book.title}
-                  className="w-full aspect-square mb-3"
+                  className="w-full aspect-square mb-3 group-hover:scale-[1.03] transition-transform duration-200"
                   rounded="rounded-xl"
                 />
-                <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                <p className="text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
                   {book.title}
                 </p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                  کتاب صوتی
-                  {book.chapter_count ? ` · ${formatPersianCount(book.chapter_count)} فصل` : ''}
-                </p>
+                <p className="text-xs text-[#9297A3] mt-1 truncate">کتاب صوتی</p>
               </button>
             ))}
           </div>
