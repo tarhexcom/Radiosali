@@ -1,0 +1,5 @@
+-keepattributes *Annotation*
+-keep class com.radiosali.app.domain.model.** { *; }
+-keep class com.radiosali.app.data.remote.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

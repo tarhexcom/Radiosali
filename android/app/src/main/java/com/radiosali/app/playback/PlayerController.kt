@@ -1,0 +1,719 @@
+package com.radiosali.app.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.gson.Gson
+import com.radiosali.app.data.local.LibraryDao
+import com.radiosali.app.data.local.RecentEntity
+import com.radiosali.app.data.remote.NetworkModule
+import com.radiosali.app.data.remote.toLivePlayable
+import com.radiosali.app.data.remote.toPlayable
+import com.radiosali.app.domain.model.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.guava.await
+import java.io.File
+
+enum class RepeatModeState { OFF, ALL, ONE }
+
+data class PlayerUiState(
+    val currentItem: PlayableItem? = null,
+    val queue: List<PlayableItem> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val currentTimeSeconds: Double = 0.0,
+    val durationSeconds: Double = 0.0,
+    val shuffle: Boolean = false,
+    val repeatMode: RepeatModeState = RepeatModeState.OFF,
+    val playbackSpeed: Float = 1f,
+    val sleepSecondsLeft: Int? = null,
+    val lyricsLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val isNowPlayingOpen: Boolean = false
+) {
+    val isAdLocked: Boolean get() = currentItem?.kind == PlayableKind.AD
+}
+
+class PlayerController(
+    private val context: Context,
+    private val dao: LibraryDao,
+    private val downloadManager: DownloadManager
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val gson = Gson()
+    private val api = NetworkModule.api
+
+    private val _state = MutableStateFlow(PlayerUiState())
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private var controller: MediaController? = null
+    private var defaultPolicySlug: String = ""
+    private var adPolicy: CentralAdPolicy? = null
+    private var tracksSinceAny = 0
+    private var tracksSinceVoleh = 0
+    private var tracksSinceCommercial = 0
+    private var lastAdAtMs = 0L
+    private val preRollDoneSlugs = mutableSetOf<String>()
+    private val sentQuartiles = mutableSetOf<Int>()
+
+    private var candidateUrls: List<String> = emptyList()
+    private var candidateIdx = 0
+    private var pendingAfterAd: PendingAfterAd? = null
+
+    private var tickerJob: Job? = null
+    private var livePollJob: Job? = null
+    private var liveBreakJob: Job? = null
+    private var adWatchdogJob: Job? = null
+    private var sleepJob: Job? = null
+
+    private sealed interface PendingAfterAd {
+        data class Direct(val item: PlayableItem) : PendingAfterAd
+        data class QueueIndex(val index: Int) : PendingAfterAd
+        data class Live(val item: PlayableItem) : PendingAfterAd
+    }
+
+    init {
+        connectService()
+    }
+
+    private fun connectService() {
+        scope.launch {
+            try {
+                val token = SessionToken(context, ComponentName(context, RadiosaliMediaService::class.java))
+                val mc = MediaController.Builder(context, token).buildAsync().await()
+                controller = mc
+                mc.addListener(playerListener)
+                startTicker()
+            } catch (_: Exception) {
+                // Retry automatically on next play call
+            }
+        }
+    }
+
+    private suspend fun ensureController(): MediaController? {
+        controller?.let { return it }
+        return try {
+            val token = SessionToken(context, ComponentName(context, RadiosaliMediaService::class.java))
+            MediaController.Builder(context, token).buildAsync().await().also {
+                controller = it
+                it.addListener(playerListener)
+                startTicker()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.value = _state.value.copy(isPlaying = isPlaying)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> _state.value = _state.value.copy(isBuffering = true)
+                Player.STATE_READY -> {
+                    val durMs = controller?.duration ?: 0L
+                    _state.value = _state.value.copy(
+                        isBuffering = false,
+                        durationSeconds = if (durMs > 0L && _state.value.currentItem?.kind != PlayableKind.LIVE) durMs / 1000.0 else _state.value.durationSeconds,
+                        errorMessage = null
+                    )
+                }
+                Player.STATE_ENDED -> onPlaybackEnded()
+                else -> {}
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val nextIdx = candidateIdx + 1
+            if (nextIdx < candidateUrls.size) {
+                candidateIdx = nextIdx
+                _state.value.currentItem?.let { playUrlDirect(it, candidateUrls[nextIdx]) }
+            } else if (_state.value.currentItem?.kind == PlayableKind.AD) {
+                resumePendingAfterAd()
+            } else {
+                _state.value = _state.value.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = "امکان پخش این استریم در حال حاضر وجود ندارد."
+                )
+            }
+        }
+    }
+
+    fun setDefaultPolicySlug(slug: String) {
+        if (slug.isBlank() || defaultPolicySlug == slug) return
+        defaultPolicySlug = slug
+        scope.launch {
+            runCatching { api.getChannelNow(slug).ads }.getOrNull()?.let { adPolicy = it }
+        }
+    }
+
+    fun setNowPlayingOpen(open: Boolean) {
+        _state.value = _state.value.copy(isNowPlayingOpen = open)
+    }
+
+    fun clearError() {
+        _state.value = _state.value.copy(errorMessage = null)
+    }
+
+    fun playItem(item: PlayableItem, newQueue: List<PlayableItem>? = null) {
+        if (_state.value.isAdLocked) return
+        cancelAdTimers()
+
+        val updatedQueue: List<PlayableItem>
+        val targetIndex: Int
+        if (!newQueue.isNullOrEmpty()) {
+            val idx = newQueue.indexOfFirst { it.uid == item.uid }
+            if (idx >= 0) {
+                updatedQueue = newQueue
+                targetIndex = idx
+            } else {
+                updatedQueue = listOf(item) + newQueue
+                targetIndex = 0
+            }
+        } else {
+            val existing = _state.value.queue.indexOfFirst { it.uid == item.uid }
+            if (existing >= 0) {
+                updatedQueue = _state.value.queue
+                targetIndex = existing
+            } else {
+                updatedQueue = listOf(item)
+                targetIndex = 0
+            }
+        }
+
+        _state.value = _state.value.copy(queue = updatedQueue, currentIndex = targetIndex)
+
+        if (item.kind == PlayableKind.AD) {
+            startItemPlayback(item)
+            return
+        }
+
+        val slug = item.channelSlug ?: defaultPolicySlug
+        val hadPrevious = _state.value.currentItem != null
+        if (hadPrevious) bumpAdCounters()
+
+        scope.launch {
+            tryInsertAdBreakThen(
+                slug = slug,
+                pending = PendingAfterAd.Direct(item),
+                forcePreRoll = !hadPrevious
+            ) {
+                startItemPlayback(item)
+            }
+        }
+    }
+
+    fun playLiveChannel(channel: RadioChannel) {
+        cancelAdTimers()
+        _state.value = _state.value.copy(isBuffering = true, errorMessage = null)
+
+        scope.launch {
+            try {
+                val now = api.getChannelNow(channel.slug)
+                now.ads?.let { adPolicy = it }
+                val playable = now.toLivePlayable(channel)
+                    ?: throw IllegalStateException("استریم زنده در دسترس نیست.")
+
+                _state.value = _state.value.copy(queue = listOf(playable), currentIndex = 0)
+                tryInsertAdBreakThen(
+                    slug = channel.slug,
+                    pending = PendingAfterAd.Live(playable),
+                    forcePreRoll = true
+                ) {
+                    startItemPlayback(playable)
+                }
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = "امکان اتصال به کانال زنده وجود ندارد."
+                )
+            }
+        }
+    }
+
+    private fun startItemPlayback(item: PlayableItem) {
+        sentQuartiles.clear()
+        cancelAdTimers()
+
+        _state.value = _state.value.copy(
+            currentItem = item,
+            isBuffering = true,
+            currentTimeSeconds = 0.0,
+            durationSeconds = if (item.kind == PlayableKind.LIVE) 0.0 else (item.durationSeconds ?: 0).toDouble(),
+            errorMessage = null
+        )
+
+        if (item.kind != PlayableKind.AD) {
+            scope.launch(Dispatchers.IO) {
+                dao.insertRecent(RecentEntity(uid = item.uid, payloadJson = gson.toJson(item)))
+            }
+        }
+
+        if (item.kind == PlayableKind.TRACK && item.lyrics.isNullOrBlank()) {
+            fetchMissingLyrics(item)
+        }
+
+        scope.launch {
+            val remoteUrls = buildCandidateUrls(item)
+            val localPath = if (item.kind != PlayableKind.LIVE && item.kind != PlayableKind.AD) {
+                downloadManager.getCompletedLocalPath(item.uid)
+            } else null
+
+            candidateUrls = buildList {
+                if (localPath != null) add(Uri.fromFile(File(localPath)).toString())
+                addAll(remoteUrls)
+            }
+            candidateIdx = 0
+
+            if (candidateUrls.isEmpty()) {
+                if (item.kind == PlayableKind.AD) {
+                    resumePendingAfterAd()
+                } else {
+                    _state.value = _state.value.copy(
+                        isBuffering = false,
+                        errorMessage = "لینک پخش صوتی یافت نشد."
+                    )
+                }
+                return@launch
+            }
+
+            playUrlDirect(item, candidateUrls[0])
+            scheduleLiveAndAdWatchdogs(item)
+        }
+    }
+
+    private fun playUrlDirect(item: PlayableItem, url: String) {
+        scope.launch {
+            val mc = ensureController() ?: return@launch
+            val metadata = MediaMetadata.Builder()
+                .setTitle(item.title)
+                .setArtist(item.artist)
+                .setAlbumTitle(item.channelName ?: item.subtitle ?: "radiosali")
+                .setArtworkUri(item.coverUrl?.let(Uri::parse))
+                .build()
+
+            val mediaItem = MediaItem.Builder()
+                .setMediaId(item.uid)
+                .setUri(url)
+                .setMediaMetadata(metadata)
+                .build()
+
+            mc.setMediaItem(mediaItem)
+            mc.setPlaybackSpeed(if (item.kind == PlayableKind.LIVE) 1f else _state.value.playbackSpeed)
+            mc.prepare()
+            mc.play()
+        }
+    }
+
+    private fun buildCandidateUrls(item: PlayableItem): List<String> = buildList {
+        if (item.kind == PlayableKind.LIVE) {
+            item.directUrl?.takeIf { it.isNotBlank() }?.let { add(it) }
+            if (item.url.isNotBlank() && item.url !in this) add(item.url)
+        } else {
+            if (item.url.isNotBlank()) add(item.url)
+            item.directUrl?.takeIf { it.isNotBlank() && it !in this }?.let { add(it) }
+        }
+        item.mirrors.forEach { if (it.isNotBlank() && it !in this) add(it) }
+    }
+
+    private fun scheduleLiveAndAdWatchdogs(item: PlayableItem) {
+        livePollJob?.cancel()
+        if (item.kind == PlayableKind.LIVE && !item.channelSlug.isNullOrBlank()) {
+            val slug = item.channelSlug
+            livePollJob = scope.launch {
+                while (isActive) {
+                    delay(25_000L)
+                    runCatching { api.getChannelNow(slug) }.getOrNull()?.let { res ->
+                        res.item?.meta?.let { meta ->
+                            val cur = _state.value.currentItem ?: return@let
+                            if (cur.channelSlug == slug) {
+                                _state.value = _state.value.copy(
+                                    currentItem = cur.copy(
+                                        title = meta.nowPlayingTitle?.takeIf { it.isNotBlank() } ?: cur.title,
+                                        artist = meta.nowPlayingArtist?.takeIf { it.isNotBlank() } ?: cur.artist,
+                                        coverUrl = meta.coverUrl?.takeIf { it.isNotBlank() } ?: cur.coverUrl
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (item.kind == PlayableKind.AD) {
+            adWatchdogJob = scope.launch {
+                delay(90_000L)
+                if (_state.value.currentItem?.kind == PlayableKind.AD) {
+                    resumePendingAfterAd()
+                }
+            }
+        } else if (item.kind == PlayableKind.LIVE && !item.channelSlug.isNullOrBlank()) {
+            val mins = adPolicy?.liveBreakMinutes ?: 0
+            if (adPolicy?.enabled == true && adPolicy?.adsDisabled != true && mins > 0) {
+                val slug = item.channelSlug
+                liveBreakJob = scope.launch {
+                    delay(mins * 60_000L)
+                    tryInsertAdBreakThen(slug, PendingAfterAd.Live(item), forcePreRoll = false) {}
+                }
+            }
+        }
+    }
+
+    private fun onPlaybackEnded() {
+        val item = _state.value.currentItem ?: return
+        if (item.kind == PlayableKind.AD) {
+            reportAdComplete(item.telemetryToken)
+            resetAdCounters()
+            val slug = item.channelSlug ?: defaultPolicySlug
+            if (slug.isNotBlank()) {
+                scope.launch {
+                    try {
+                        val res = api.getAdBreak(slug, continueBurst = 1)
+                        res.ads?.let { adPolicy = it }
+                        val nextAd = res.item?.takeIf { !it.url.isNullOrBlank() || !it.directUrl.isNullOrBlank() }
+                        if (nextAd != null) {
+                            startItemPlayback(nextAd.toPlayable(slug))
+                        } else {
+                            resumePendingAfterAd()
+                        }
+                    } catch (_: Exception) {
+                        resumePendingAfterAd()
+                    }
+                }
+            } else {
+                resumePendingAfterAd()
+            }
+            return
+        }
+
+        if (item.kind == PlayableKind.LIVE) {
+            startItemPlayback(item)
+            return
+        }
+
+        if (_state.value.repeatMode == RepeatModeState.ONE) {
+            controller?.seekTo(0L)
+            controller?.play()
+            return
+        }
+        nextTrack()
+    }
+
+    private suspend fun tryInsertAdBreakThen(
+        slug: String,
+        pending: PendingAfterAd,
+        forcePreRoll: Boolean,
+        fallback: () -> Unit
+    ) {
+        if (slug.isBlank()) {
+            fallback()
+            return
+        }
+        var policy = adPolicy
+        if (policy == null) {
+            policy = runCatching { api.getChannelNow(slug).ads }.getOrNull()
+            if (policy != null) adPolicy = policy
+        }
+        if (policy == null || !policy.enabled || policy.adsDisabled) {
+            fallback()
+            return
+        }
+
+        if (forcePreRoll) {
+            if (!policy.openingAd && !policy.preRoll) {
+                fallback()
+                return
+            }
+            if (policy.preRollOncePerSession && slug in preRollDoneSlugs) {
+                fallback()
+                return
+            }
+            preRollDoneSlugs.add(slug)
+        } else if (!isBreakDue(policy)) {
+            fallback()
+            return
+        }
+
+        resetAdCounters()
+        try {
+            val res = api.getAdBreak(slug, continueBurst = null)
+            res.ads?.let { adPolicy = it }
+            val adItem = res.item?.takeIf { !it.url.isNullOrBlank() || !it.directUrl.isNullOrBlank() }
+            if (adItem != null) {
+                pendingAfterAd = pending
+                startItemPlayback(adItem.toPlayable(slug))
+                return
+            }
+        } catch (_: Exception) {
+            // Fall through safely to music/podcast
+        }
+        fallback()
+    }
+
+    private fun isBreakDue(policy: CentralAdPolicy): Boolean {
+        for (sch in policy.schedules) {
+            if (!sch.enabled || sch.everyNTracks <= 0) continue
+            val count = when (sch.kind) {
+                "commercial" -> tracksSinceCommercial
+                "voleh" -> tracksSinceVoleh
+                else -> tracksSinceAny
+            }
+            if (maxOf(count, tracksSinceAny) >= sch.everyNTracks) return true
+        }
+        if (policy.everyNTracks > 0 && tracksSinceAny >= policy.everyNTracks) return true
+        if (policy.everyMMinutes > 0 && lastAdAtMs > 0L) {
+            if (System.currentTimeMillis() - lastAdAtMs >= policy.everyMMinutes * 60_000L) return true
+        }
+        return false
+    }
+
+    private fun bumpAdCounters() {
+        tracksSinceAny++
+        tracksSinceVoleh++
+        tracksSinceCommercial++
+    }
+
+    private fun resetAdCounters() {
+        tracksSinceAny = 0
+        tracksSinceVoleh = 0
+        tracksSinceCommercial = 0
+        lastAdAtMs = System.currentTimeMillis()
+    }
+
+    private fun resumePendingAfterAd() {
+        cancelAdTimers()
+        val pending = pendingAfterAd
+        pendingAfterAd = null
+        when (pending) {
+            is PendingAfterAd.QueueIndex -> {
+                val target = _state.value.queue.getOrNull(pending.index)
+                if (target != null) {
+                    _state.value = _state.value.copy(currentIndex = pending.index)
+                    startItemPlayback(target)
+                }
+            }
+            is PendingAfterAd.Direct -> startItemPlayback(pending.item)
+            is PendingAfterAd.Live -> startItemPlayback(pending.item)
+            null -> _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+        }
+    }
+
+    private fun cancelAdTimers() {
+        adWatchdogJob?.cancel()
+        liveBreakJob?.cancel()
+    }
+
+    fun togglePlay() {
+        val mc = controller ?: return
+        val item = _state.value.currentItem ?: return
+        if (mc.isPlaying) {
+            mc.pause()
+        } else if (item.kind == PlayableKind.LIVE) {
+            startItemPlayback(item)
+        } else {
+            mc.play()
+        }
+    }
+
+    fun nextTrack() {
+        if (_state.value.isAdLocked) return
+        val q = _state.value.queue
+        val idx = _state.value.currentIndex
+        if (q.size <= 1) {
+            if (_state.value.repeatMode == RepeatModeState.ONE) {
+                _state.value.currentItem?.let { startItemPlayback(it) }
+            }
+            return
+        }
+
+        val nextIdx = if (_state.value.shuffle) {
+            q.indices.filter { it != idx }.randomOrNull() ?: 0
+        } else if (idx + 1 < q.size) {
+            idx + 1
+        } else if (_state.value.repeatMode == RepeatModeState.ALL) {
+            0
+        } else {
+            controller?.pause()
+            return
+        }
+
+        val candidate = q[nextIdx]
+        val slug = candidate.channelSlug ?: _state.value.currentItem?.channelSlug ?: defaultPolicySlug
+        bumpAdCounters()
+        scope.launch {
+            tryInsertAdBreakThen(slug, PendingAfterAd.QueueIndex(nextIdx), forcePreRoll = false) {
+                _state.value = _state.value.copy(currentIndex = nextIdx)
+                startItemPlayback(candidate)
+            }
+        }
+    }
+
+    fun prevTrack() {
+        if (_state.value.isAdLocked) return
+        val cur = _state.value.currentItem ?: return
+        if (cur.kind != PlayableKind.LIVE && _state.value.currentTimeSeconds > 4.0) {
+            seekTo(0.0)
+            return
+        }
+        val q = _state.value.queue
+        if (q.size <= 1) return
+        val prevIdx = if (_state.value.currentIndex - 1 < 0) q.lastIndex else _state.value.currentIndex - 1
+        _state.value = _state.value.copy(currentIndex = prevIdx)
+        startItemPlayback(q[prevIdx])
+    }
+
+    fun seekTo(seconds: Double) {
+        val cur = _state.value.currentItem ?: return
+        if (cur.kind == PlayableKind.LIVE || cur.kind == PlayableKind.AD) return
+        val clamped = seconds.coerceAtLeast(0.0)
+        controller?.seekTo((clamped * 1000).toLong())
+        _state.value = _state.value.copy(currentTimeSeconds = clamped)
+    }
+
+    fun toggleShuffle() {
+        _state.value = _state.value.copy(shuffle = !_state.value.shuffle)
+    }
+
+    fun cycleRepeatMode() {
+        val next = when (_state.value.repeatMode) {
+            RepeatModeState.OFF -> RepeatModeState.ALL
+            RepeatModeState.ALL -> RepeatModeState.ONE
+            RepeatModeState.ONE -> RepeatModeState.OFF
+        }
+        _state.value = _state.value.copy(repeatMode = next)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        _state.value = _state.value.copy(playbackSpeed = speed)
+        if (_state.value.currentItem?.kind != PlayableKind.LIVE) {
+            controller?.setPlaybackSpeed(speed)
+        }
+    }
+
+    fun setSleepTimer(minutes: Int?) {
+        sleepJob?.cancel()
+        if (minutes == null) {
+            _state.value = _state.value.copy(sleepSecondsLeft = null)
+            return
+        }
+        _state.value = _state.value.copy(sleepSecondsLeft = minutes * 60)
+        sleepJob = scope.launch {
+            var left = minutes * 60
+            while (left > 0) {
+                delay(1000L)
+                left--
+                _state.value = _state.value.copy(sleepSecondsLeft = left)
+            }
+            controller?.pause()
+            _state.value = _state.value.copy(sleepSecondsLeft = null)
+        }
+    }
+
+    fun addToQueue(item: PlayableItem) {
+        val q = _state.value.queue
+        if (q.any { it.uid == item.uid }) return
+        _state.value = _state.value.copy(queue = q + item)
+    }
+
+    fun removeFromQueue(index: Int) {
+        val q = _state.value.queue
+        if (index !in q.indices || index == _state.value.currentIndex) return
+        val next = q.toMutableList().apply { removeAt(index) }
+        val nextIdx = if (index < _state.value.currentIndex) maxOf(0, _state.value.currentIndex - 1) else _state.value.currentIndex
+        _state.value = _state.value.copy(queue = next, currentIndex = nextIdx)
+    }
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = scope.launch {
+            while (isActive) {
+                val mc = controller
+                val cur = _state.value.currentItem
+                if (mc != null && cur != null && cur.kind != PlayableKind.LIVE) {
+                    val posSec = mc.currentPosition / 1000.0
+                    val durMs = mc.duration
+                    val durSec = if (durMs > 0L) durMs / 1000.0 else _state.value.durationSeconds
+                    _state.value = _state.value.copy(
+                        currentTimeSeconds = posSec,
+                        durationSeconds = durSec
+                    )
+                    if (cur.kind == PlayableKind.AD && !cur.telemetryToken.isNullOrBlank() && durSec > 0.0) {
+                        val pct = (posSec / durSec) * 100.0
+                        listOf(25, 50, 75, 100).forEach { mark ->
+                            if (pct >= mark - 0.5 && mark !in sentQuartiles) {
+                                sentQuartiles.add(mark)
+                                reportAdQuartile(cur.telemetryToken, mark)
+                            }
+                        }
+                    }
+                }
+                delay(150L)
+            }
+        }
+    }
+
+    private fun fetchMissingLyrics(item: PlayableItem) {
+        _state.value = _state.value.copy(lyricsLoading = true)
+        scope.launch {
+            try {
+                val res = api.search(item.title).data
+                val matched = res.tracks.firstOrNull { it.id.toString() == item.id }
+                    ?: res.tracks.firstOrNull {
+                        it.title.equals(item.title, ignoreCase = true) &&
+                            it.artist.equals(item.artist, ignoreCase = true)
+                    }
+                if (matched != null && _state.value.currentItem?.uid == item.uid) {
+                    val enriched = matched.toPlayable()
+                    val cur = _state.value.currentItem!!
+                    _state.value = _state.value.copy(
+                        currentItem = cur.copy(
+                            lyrics = enriched.lyrics ?: cur.lyrics,
+                            artistSlug = cur.artistSlug ?: enriched.artistSlug,
+                            artists = cur.artists.ifEmpty { enriched.artists }
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+                // ignore
+            } finally {
+                _state.value = _state.value.copy(lyricsLoading = false)
+            }
+        }
+    }
+
+    fun reportAdClick(token: String?) {
+        if (token.isNullOrBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching { api.reportAdClick(mapOf("token" to token)) }
+        }
+    }
+
+    private fun reportAdQuartile(token: String?, quartile: Int) {
+        if (token.isNullOrBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching { api.reportAdQuartile(mapOf("token" to token, "quartile" to quartile)) }
+        }
+    }
+
+    private fun reportAdComplete(token: String?) {
+        if (token.isNullOrBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching { api.reportAdComplete(mapOf("token" to token, "ltr_pct" to 100)) }
+        }
+    }
+}
