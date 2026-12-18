@@ -50,13 +50,29 @@ jobs:
             cp "$folder/ic_launcher.png" "$folder/ic_launcher_round.png"
             cp "$folder/ic_launcher.png" "$folder/ic_launcher_foreground.png"
           done
-      - name: Generate per-build signing key
+      - name: Restore signing key from previous successful build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p .signing-backup
+          PREVIOUS_RUN="$(gh run list --workflow .github/workflows/android-apk.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [ -n "$PREVIOUS_RUN" ]; then
+            gh run download "$PREVIOUS_RUN" --name radiosali-android-release --dir .signing-backup || true
+          fi
+      - name: Load or create persistent signing key
         working-directory: android
         shell: bash
         run: |
-          STORE_PASS="$(openssl rand -hex 24)"
-          KEY_PASS="$STORE_PASS"
-          keytool -genkeypair -v -storetype JKS -keystore radiosali-release.jks -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias radiosali -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Radiosali, OU=Mobile, O=Saleh Bazar, L=Tehran, C=IR"
+          if [ -f ../.signing-backup/radiosali-release.jks ] && [ -f ../.signing-backup/signing-credentials.txt ]; then
+            cp ../.signing-backup/radiosali-release.jks ./radiosali-release.jks
+            STORE_PASS="$(sed -n 's/^Store password: //p' ../.signing-backup/signing-credentials.txt)"
+            KEY_PASS="$(sed -n 's/^Key password: //p' ../.signing-backup/signing-credentials.txt)"
+          else
+            STORE_PASS="$(openssl rand -hex 24)"
+            KEY_PASS="$STORE_PASS"
+            keytool -genkeypair -v -storetype JKS -keystore radiosali-release.jks -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias radiosali -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Radiosali, OU=Mobile, O=Saleh Bazar, L=Tehran, C=IR"
+          fi
+          keytool -list -keystore radiosali-release.jks -storepass "$STORE_PASS" -alias radiosali >/dev/null
           {
             echo "RADIOSALI_STORE_PASSWORD=$STORE_PASS"
             echo "RADIOSALI_KEY_PASSWORD=$KEY_PASS"
@@ -105,4 +121,4 @@ jobs:
             android/app/build/outputs/apk/release/app-release.apk
             android/radiosali-release.jks
             android/signing-credentials.txt
-          retention-days: 30
+          retention-days: 90
