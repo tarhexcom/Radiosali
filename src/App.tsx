@@ -333,7 +333,7 @@ const RadioAppShell: React.FC = () => {
             className="flex items-center gap-3 cursor-pointer"
           >
             <img
-              src="/assets/aistudio/radio-logo_d8006a35.webp"
+              src="/radiosali-logo.svg"
               alt="radiosali"
               className="w-9 h-9 object-contain rounded-xl shrink-0"
             />
