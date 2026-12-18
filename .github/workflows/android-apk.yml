@@ -33,6 +33,18 @@ jobs:
         run: npx cap add android
       - name: Sync Capacitor
         run: npx cap sync android
+      - name: Generate Android launcher icons from square Radiosali logo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin
+          declare -A sizes=( [mdpi]=48 [hdpi]=72 [xhdpi]=96 [xxhdpi]=144 [xxxhdpi]=192 )
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            folder="android/app/src/main/res/mipmap-$density"
+            mkdir -p "$folder"
+            rsvg-convert -w "${sizes[$density]}" -h "${sizes[$density]}" public/radiosali-logo.svg > "$folder/ic_launcher.png"
+            cp "$folder/ic_launcher.png" "$folder/ic_launcher_round.png"
+            cp "$folder/ic_launcher.png" "$folder/ic_launcher_foreground.png"
+          done
       - name: Generate per-build signing key
         working-directory: android
         shell: bash
