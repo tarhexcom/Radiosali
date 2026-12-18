@@ -1,0 +1,9 @@
+{
+  "appId": "com.salehbazar.radiosali",
+  "appName": "radiosali",
+  "webDir": "dist",
+  "androidScheme": "https",
+  "server": {
+    "androidScheme": "https"
+  }
+}
