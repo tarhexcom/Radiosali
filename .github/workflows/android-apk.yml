@@ -30,6 +30,7 @@ jobs:
         run: |
           echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
           echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
+          echo "/usr/local/lib/android/sdk/build-tools/35.0.0" >> "$GITHUB_PATH"
           SDKMANAGER="$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | sort -V | tail -1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
@@ -80,6 +81,8 @@ jobs:
             echo "Generated a new Radiosali release signing identity."
           fi
           keytool -list -keystore radiosali-release.jks -storepass "$STORE_PASS" -alias radiosali >/dev/null
+          echo "::add-mask::$STORE_PASS"
+          echo "::add-mask::$KEY_PASS"
           {
             echo "RADIOSALI_STORE_PASSWORD=$STORE_PASS"
             echo "RADIOSALI_KEY_PASSWORD=$KEY_PASS"
@@ -110,8 +113,8 @@ jobs:
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$DEBUG_APK"
           test -s "$RELEASE_APK"
-          apksigner verify --verbose "$RELEASE_APK"
-          apksigner verify --print-certs "$RELEASE_APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$RELEASE_APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RELEASE_APK"
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
