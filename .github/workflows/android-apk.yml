@@ -25,54 +25,59 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
+          SDKMANAGER="$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | sort -V | tail -1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Install Android SDK packages
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
 
-      - name: Validate native project
+      - name: Validate native Android project
         run: |
           test -f android/settings.gradle.kts
           test -f android/build.gradle.kts
           test -f android/app/build.gradle.kts
-          test -f android/gradle/wrapper/gradle-wrapper.properties
-          test -f android/gradlew
-          test -d android/app/src/main/java
+          test -f android/gradle/libs.versions.toml
+          test -d android/app/src/main/java/com/radiosali/app
+          grep -q 'applicationId = "com.radiosali.app"' android/app/build.gradle.kts
 
-      - name: Make Gradle wrapper executable
-        working-directory: android
-        run: chmod +x ./gradlew
-
-      - name: Verify Gradle wrapper
-        working-directory: android
-        run: ./gradlew --version
-
-      - name: Restore persistent release signing key
+      - name: Restore persistent signing key
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
           mkdir -p .signing-backup
-          PREVIOUS_RUN="$(gh run list --workflow .github/workflows/android-apk.yml --status success --limit 10 --json databaseId --jq '.[0].databaseId // empty')"
+          PREVIOUS_RUN="$(gh run list --workflow .github/workflows/android-apk.yml --status completed --limit 20 --json databaseId --jq 'map(select(.databaseId != (env.GITHUB_RUN_ID | tonumber))) | .[0].databaseId // empty')"
           if [ -n "$PREVIOUS_RUN" ]; then
             gh run download "$PREVIOUS_RUN" --name radiosali-android-release-signing --dir .signing-backup || true
           fi
 
-      - name: Load or create persistent signing key
+      - name: Load or generate release keystore
         working-directory: android
         shell: bash
         run: |
+          set +x
           if [ -s ../.signing-backup/radiosali-release.jks ] && [ -s ../.signing-backup/signing-credentials.txt ]; then
             cp ../.signing-backup/radiosali-release.jks ./radiosali-release.jks
             STORE_PASS="$(sed -n 's/^Store password: //p' ../.signing-backup/signing-credentials.txt)"
             KEY_PASS="$(sed -n 's/^Key password: //p' ../.signing-backup/signing-credentials.txt)"
+            echo "Restored existing Radiosali signing identity."
           else
-            STORE_PASS="$(openssl rand -hex 24)"
+            STORE_PASS="$(openssl rand -hex 32)"
             KEY_PASS="$STORE_PASS"
             keytool -genkeypair -v -storetype JKS -keystore radiosali-release.jks \
               -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias radiosali \
               -keyalg RSA -keysize 3072 -validity 10000 \
               -dname "CN=Radiosali, OU=Mobile, O=Saleh Bazar, L=Tehran, C=IR"
+            echo "Generated a new Radiosali release signing identity."
           fi
           keytool -list -keystore radiosali-release.jks -storepass "$STORE_PASS" -alias radiosali >/dev/null
           {
@@ -82,16 +87,31 @@ jobs:
           printf "Keystore: radiosali-release.jks\nAlias: radiosali\nStore password: %s\nKey password: %s\n" \
             "$STORE_PASS" "$KEY_PASS" > signing-credentials.txt
 
-      - name: Build native debug and release APKs
-        working-directory: android
-        run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease
+      - name: Back up signing identity
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radiosali-android-release-signing
+          path: |
+            android/radiosali-release.jks
+            android/signing-credentials.txt
+          retention-days: 90
+          if-no-files-found: warn
 
-      - name: Verify APK outputs
+      - name: Build native Debug and signed Release APKs
         working-directory: android
         run: |
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          test -s app/build/outputs/apk/release/app-release.apk
-          apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
+          gradle --no-daemon --stacktrace assembleDebug assembleRelease
+
+      - name: Verify APKs and release signature
+        working-directory: android
+        run: |
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$DEBUG_APK"
+          test -s "$RELEASE_APK"
+          apksigner verify --verbose "$RELEASE_APK"
+          apksigner verify --print-certs "$RELEASE_APK"
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
@@ -101,12 +121,3 @@ jobs:
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
-
-      - name: Upload signing backup
-        uses: actions/upload-artifact@v4
-        with:
-          name: radiosali-android-release-signing
-          path: |
-            android/radiosali-release.jks
-            android/signing-credentials.txt
-          retention-days: 90
