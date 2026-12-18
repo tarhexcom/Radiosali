@@ -21,13 +21,26 @@ android {
             useSupportLibrary = true
         }
 
-        // Configurable central banner JSON URL (optional; falls back to assets/central-banners.json)
-        buildConfigField("String", "CENTRAL_BANNERS_URL", "\"\"")
+        buildConfigField("String", "CENTRAL_BANNERS_URL", "\""\"")
         buildConfigField("String", "API_BASE_URL", "\"https://radio.salehbazar.com/public/api/v1/\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("radiosali-release.jks")
+            storePassword = providers.gradleProperty("RADIOSALI_STORE_PASSWORD")
+                .orElse(providers.environmentVariable("RADIOSALI_STORE_PASSWORD"))
+                .getOrElse("")
+            keyAlias = "radiosali"
+            keyPassword = providers.gradleProperty("RADIOSALI_KEY_PASSWORD")
+                .orElse(providers.environmentVariable("RADIOSALI_KEY_PASSWORD"))
+                .getOrElse("")
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -75,29 +88,24 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
 
-    // Media3 ExoPlayer + Background MediaSessionService
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
 
-    // Networking
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.gson)
     implementation(libs.okhttp.core)
     implementation(libs.okhttp.logging)
     implementation(libs.gson)
 
-    // Images
     implementation(libs.coil.compose)
 
-    // Offline Database & Preferences
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.datastore.preferences)
 
-    // Coroutines
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)
 }
