@@ -406,7 +406,7 @@ const RadioAppShell: React.FC = () => {
         >
           {loading ? (
             <div className="py-28 flex flex-col items-center justify-center gap-3 text-sm font-medium text-[#9297A3] dark:text-zinc-400">
-              <Loader2 className="w-7 h-7 animate-spin text-[#39C9AD]" />
+              <img src="/radiosali-logo.svg" alt="radiosali" className="w-16 h-16 object-contain animate-pulse" />
               <span>{isFa ? 'در حال اتصال به radiosali...' : 'Connecting to radiosali...'}</span>
             </div>
           ) : loadError ? (
