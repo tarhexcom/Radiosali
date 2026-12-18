@@ -21,7 +21,7 @@ android {
             useSupportLibrary = true
         }
 
-        buildConfigField("String", "CENTRAL_BANNERS_URL", "\""\"")
+        buildConfigField("String", "CENTRAL_BANNERS_URL", "\"\"")
         buildConfigField("String", "API_BASE_URL", "\"https://radio.salehbazar.com/public/api/v1/\"")
     }
 
