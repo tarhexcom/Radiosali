@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Android release signing material (never commit private keys)
+*.jks
+*.keystore
+signing-credentials.txt
