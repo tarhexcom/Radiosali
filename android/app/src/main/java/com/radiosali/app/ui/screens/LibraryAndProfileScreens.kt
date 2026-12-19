@@ -5,11 +5,13 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -144,35 +146,42 @@ fun LibraryScreen(
                     }
                 } else {
                     val items = downloads.map { it.item }
-                    item {
-                        RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(10.dp)) {
-                                downloads.forEach { dl ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            TrackRow(
-                                                item = dl.item,
-                                                isCurrent = playerState.currentItem?.uid == dl.uid,
-                                                isPlaying = playerState.currentItem?.uid == dl.uid && playerState.isPlaying,
-                                                isLiked = dl.uid in likedIds,
-                                                isDownloaded = dl.status == "completed",
-                                                isDownloading = dl.status == "downloading",
-                                                onPlayClick = { if (playerState.currentItem?.uid == dl.uid) onTogglePlay() else onPlayItem(dl.item, items) },
-                                                onArtistClick = { onOpenArtist(dl.item.artist, dl.item.artistSlug) },
-                                                onLikeClick = { onToggleLike(dl.item) },
-                                                onDownloadClick = { if (dl.status == "failed") onDownload(dl.item) },
-                                                onAddPlaylistClick = { onAddPlaylist(dl.item) }
-                                            )
-                                        }
-                                        IconButton(onClick = { onRemoveDownload(dl.uid) }) {
-                                            Icon(
-                                                Icons.Rounded.DeleteOutline,
-                                                contentDescription = "حذف",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
+                    val listIsLtr = LyricsParser.isLtrPlayables(items)
+                    itemsIndexed(
+                        items = downloads,
+                        key = { _, dl -> "dl-${dl.uid}" }
+                    ) { _, dl ->
+                        val shape = RoundedCornerShape(18.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(palette.cardBg, shape)
+                                .border(1.dp, palette.cardBorder, shape)
+                                .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                TrackRow(
+                                    item = dl.item,
+                                    isCurrent = playerState.currentItem?.uid == dl.uid,
+                                    isPlaying = playerState.currentItem?.uid == dl.uid && playerState.isPlaying,
+                                    isLiked = dl.uid in likedIds,
+                                    isDownloaded = dl.status == "completed",
+                                    isDownloading = dl.status == "downloading",
+                                    isLtr = listIsLtr,
+                                    onPlayClick = { if (playerState.currentItem?.uid == dl.uid) onTogglePlay() else onPlayItem(dl.item, items) },
+                                    onArtistClick = { onOpenArtist(dl.item.artist, dl.item.artistSlug) },
+                                    onLikeClick = { onToggleLike(dl.item) },
+                                    onDownloadClick = { if (dl.status == "failed") onDownload(dl.item) },
+                                    onAddPlaylistClick = { onAddPlaylist(dl.item) }
+                                )
+                            }
+                            IconButton(onClick = { onRemoveDownload(dl.uid) }) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "حذف",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -208,25 +217,33 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    item {
-                        RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(10.dp)) {
-                                likedItems.forEach { item ->
-                                    TrackRow(
-                                        item = item,
-                                        isCurrent = playerState.currentItem?.uid == item.uid,
-                                        isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
-                                        isLiked = true,
-                                        isDownloaded = item.uid in downloadedIds,
-                                        isDownloading = item.uid in downloadingIds,
-                                        onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, likedItems) },
-                                        onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
-                                        onLikeClick = { onToggleLike(item) },
-                                        onDownloadClick = { onDownload(item) },
-                                        onAddPlaylistClick = { onAddPlaylist(item) }
-                                    )
-                                }
-                            }
+                    val listIsLtr = LyricsParser.isLtrPlayables(likedItems)
+                    itemsIndexed(
+                        items = likedItems,
+                        key = { _, it -> "liked-${it.uid}" }
+                    ) { _, item ->
+                        val shape = RoundedCornerShape(18.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(palette.cardBg, shape)
+                                .border(1.dp, palette.cardBorder, shape)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            TrackRow(
+                                item = item,
+                                isCurrent = playerState.currentItem?.uid == item.uid,
+                                isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
+                                isLiked = true,
+                                isDownloaded = item.uid in downloadedIds,
+                                isDownloading = item.uid in downloadingIds,
+                                isLtr = listIsLtr,
+                                onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, likedItems) },
+                                onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
+                                onLikeClick = { onToggleLike(item) },
+                                onDownloadClick = { onDownload(item) },
+                                onAddPlaylistClick = { onAddPlaylist(item) }
+                            )
                         }
                     }
                 }
@@ -374,25 +391,33 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    item {
-                        RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(10.dp)) {
-                                recentItems.forEach { item ->
-                                    TrackRow(
-                                        item = item,
-                                        isCurrent = playerState.currentItem?.uid == item.uid,
-                                        isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
-                                        isLiked = item.uid in likedIds,
-                                        isDownloaded = item.uid in downloadedIds,
-                                        isDownloading = item.uid in downloadingIds,
-                                        onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, recentItems) },
-                                        onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
-                                        onLikeClick = { onToggleLike(item) },
-                                        onDownloadClick = { onDownload(item) },
-                                        onAddPlaylistClick = { onAddPlaylist(item) }
-                                    )
-                                }
-                            }
+                    val listIsLtr = LyricsParser.isLtrPlayables(recentItems)
+                    itemsIndexed(
+                        items = recentItems,
+                        key = { idx, it -> "recent-${it.uid}-$idx" }
+                    ) { _, item ->
+                        val shape = RoundedCornerShape(18.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(palette.cardBg, shape)
+                                .border(1.dp, palette.cardBorder, shape)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            TrackRow(
+                                item = item,
+                                isCurrent = playerState.currentItem?.uid == item.uid,
+                                isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
+                                isLiked = item.uid in likedIds,
+                                isDownloaded = item.uid in downloadedIds,
+                                isDownloading = item.uid in downloadingIds,
+                                isLtr = listIsLtr,
+                                onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, recentItems) },
+                                onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
+                                onLikeClick = { onToggleLike(item) },
+                                onDownloadClick = { onDownload(item) },
+                                onAddPlaylistClick = { onAddPlaylist(item) }
+                            )
                         }
                     }
                 }

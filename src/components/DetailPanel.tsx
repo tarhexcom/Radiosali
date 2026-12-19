@@ -17,6 +17,7 @@ import type { DetailView, PlayableItem, RadioAlbum, RadioArtist, RadioChannel } 
 import { formatPersianCount } from '../utils/lyrics';
 import { Artwork } from './Artwork';
 import { ChannelBannerCard, ChannelBannerHero } from './ChannelBanner';
+import { LazySentinel, useLazySlice } from './LazySentinel';
 import { MEDIA_GRID_CLASS, MediaCard, PLAYLIST_GRID_CLASS } from './MediaCard';
 import { TrackRow } from './TrackRow';
 
@@ -217,6 +218,19 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
   const openArtist = (slug: string, name: string) =>
     onOpenDetail({ type: 'artist', slug, title: name });
 
+  const detailKey = `${detail.type}:${detail.slug}`;
+  const itemsSlice = useLazySlice(items, 25, 25, detailKey);
+  const childPlaylistsSlice = useLazySlice(childPlaylists, 16, 16, detailKey);
+  const albumsSlice = useLazySlice(albums, 15, 15, detailKey);
+
+  const handleItemsLoadMore = () => {
+    if (itemsSlice.hasMore) {
+      itemsSlice.loadMore();
+    } else if (detail.type === 'artist' && artistTracksHasMore) {
+      void handleLoadMoreArtistTracks();
+    }
+  };
+
   return (
     <div className="space-y-8">
       <button
@@ -325,7 +339,7 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
               </div>
 
               <div className={PLAYLIST_GRID_CLASS}>
-                {childPlaylists.map((child) => (
+                {childPlaylistsSlice.visibleItems.map((child) => (
                   <ChannelBannerCard
                     key={child.id}
                     channel={child}
@@ -340,6 +354,11 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
                   />
                 ))}
               </div>
+              <LazySentinel
+                hasMore={childPlaylistsSlice.hasMore}
+                onLoadMore={childPlaylistsSlice.loadMore}
+                label="نمایش پلی‌لیست‌های بیشتر"
+              />
             </section>
           )}
 
@@ -350,8 +369,8 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
                   آهنگ‌ها ({formatPersianCount(items.length)})
                 </h2>
               )}
-              <div className="rounded-3xl rs-card p-3 sm:p-4 space-y-1">
-                {items.map((item, idx) => (
+              <div className="rounded-3xl rs-card p-2 sm:p-4 space-y-1">
+                {itemsSlice.visibleItems.map((item, idx) => (
                   <TrackRow
                     key={`${item.uid}-${idx}`}
                     item={item}
@@ -362,19 +381,13 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
                 ))}
               </div>
 
-              {detail.type === 'artist' && artistTracksHasMore && (
-                <div className="pt-3 flex justify-center">
-                  <button
-                    type="button"
-                    onClick={handleLoadMoreArtistTracks}
-                    disabled={loadingMore}
-                    className="min-h-[44px] inline-flex items-center gap-2 rounded-full rs-card px-6 py-2.5 text-sm font-bold text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    {loadingMore && <Loader2 className="w-4 h-4 animate-spin text-[#39C9AD]" />}
-                    <span>نمایش آهنگ‌های بیشتر</span>
-                  </button>
-                </div>
-              )}
+              <LazySentinel
+                hasMore={itemsSlice.hasMore || (detail.type === 'artist' && artistTracksHasMore)}
+                loading={loadingMore}
+                onLoadMore={handleItemsLoadMore}
+                label="نمایش موارد بیشتر"
+                loadingLabel="در حال دریافت آثار بیشتر..."
+              />
             </section>
           )}
 
@@ -391,7 +404,7 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
                 آلبوم‌ها و تک‌آهنگ‌ها ({formatPersianCount(albums.length)})
               </h2>
               <div className={MEDIA_GRID_CLASS}>
-                {albums.map((alb) => (
+                {albumsSlice.visibleItems.map((alb) => (
                   <MediaCard
                     key={alb.id}
                     image={alb.image_url}
@@ -410,6 +423,11 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
                   />
                 ))}
               </div>
+              <LazySentinel
+                hasMore={albumsSlice.hasMore}
+                onLoadMore={albumsSlice.loadMore}
+                label="نمایش آلبوم‌های بیشتر"
+              />
             </section>
           )}
         </>

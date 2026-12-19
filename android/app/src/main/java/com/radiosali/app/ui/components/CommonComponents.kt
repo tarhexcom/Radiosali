@@ -22,14 +22,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.radiosali.app.R
 import com.radiosali.app.data.remote.toPlayable
 import com.radiosali.app.domain.model.*
@@ -231,8 +237,14 @@ fun ArtworkImage(
             modifier = Modifier.size(28.dp)
         )
         if (!url.isNullOrBlank()) {
+            val context = LocalContext.current
             AsyncImage(
-                model = url,
+                model = remember(url) {
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(true)
+                        .build()
+                },
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -1065,6 +1077,7 @@ fun TrackRow(
     isLiked: Boolean,
     isDownloaded: Boolean,
     isDownloading: Boolean,
+    isLtr: Boolean = remember(item.title, item.artist) { LyricsParser.isLtrText("${item.title} ${item.artist}") },
     onPlayClick: () -> Unit,
     onArtistClick: () -> Unit,
     onLikeClick: () -> Unit,
@@ -1072,130 +1085,253 @@ fun TrackRow(
     onAddPlaylistClick: () -> Unit
 ) {
     val uiPalette = MaterialTheme.radiosali
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(CardMetrics.TrackRowHeight)
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (isCurrent) uiPalette.mintSoftBg
-                else Color.Transparent
-            )
-            .clickable { onPlayClick() }
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (index != null) {
-            Text(
-                text = (index + 1).toString().padStart(2, '0'),
-                fontSize = 11.sp,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                color = if (isCurrent) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(20.dp)
-            )
-        }
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val showIndex = index != null && screenWidthDp >= 520
+    val showDuration = item.durationSeconds != null && item.durationSeconds > 0 && screenWidthDp >= 440
+    var menuExpanded by remember { mutableStateOf(false) }
 
-        Box(modifier = Modifier.size(48.dp)) {
-            ArtworkImage(item.coverUrl, item.title, Modifier.fillMaxSize(), RoundedCornerShape(12.dp))
-            if (isCurrent) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF22242B).copy(alpha = 0.50f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (isLtr) LayoutDirection.Ltr else LayoutDirection.Rtl
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(CardMetrics.TrackRowHeight)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    if (isCurrent) uiPalette.mintSoftBg
+                    else Color.Transparent
+                )
+                .clickable { onPlayClick() }
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (showIndex && index != null) {
+                Text(
+                    text = (index + 1).toString().padStart(2, '0'),
+                    fontSize = 11.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isCurrent) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(20.dp)
+                )
+            }
+
+            Box(modifier = Modifier.size(48.dp)) {
+                ArtworkImage(item.coverUrl, item.title, Modifier.fillMaxSize(), RoundedCornerShape(12.dp))
+                if (isCurrent) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF22242B).copy(alpha = 0.50f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
-        }
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (isCurrent) uiPalette.mintText else MaterialTheme.colorScheme.onSurface
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.artist,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = item.title,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = if (item.kind == PlayableKind.TRACK) Modifier.clickable { onArtistClick() } else Modifier
+                    textAlign = TextAlign.Start,
+                    style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
+                    color = if (isCurrent) uiPalette.mintText else MaterialTheme.colorScheme.onSurface
                 )
-                item.durationSeconds?.takeIf { it > 0 }?.let { dur ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
-                        text = "· ${LyricsParser.formatDuration(dur)}",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        text = item.artist,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Start,
+                        style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .let {
+                                if (item.kind == PlayableKind.TRACK) it.clickable { onArtistClick() } else it
+                            }
                     )
-                }
-                if (isDownloaded) {
-                    Text("· آفلاین", fontSize = 10.sp, color = uiPalette.mintText, fontWeight = FontWeight.SemiBold)
+                    if (showDuration) {
+                        item.durationSeconds?.takeIf { it > 0 }?.let { dur ->
+                            Text(
+                                text = "· ${LyricsParser.formatDuration(dur)}",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (isLiked) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = "علاقه‌مندی",
+                            tint = RadiosaliColors.MintPrimary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(11.dp),
+                            strokeWidth = 1.6.dp,
+                            color = RadiosaliColors.PurpleAccent
+                        )
+                    } else if (isDownloaded) {
+                        Text(
+                            text = "آفلاین",
+                            fontSize = 10.sp,
+                            color = uiPalette.mintText,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
-        }
 
-        // Always-visible circular Play/Pause button in front of every playlist/track row
-        IconButton(
-            onClick = onPlayClick,
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isCurrent) RadiosaliColors.MintPrimary else uiPalette.mintSoftBg
-                )
-        ) {
-            Icon(
-                imageVector = if (isCurrent && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (isCurrent && isPlaying) "توقف" else "پخش",
-                tint = if (isCurrent) Color.White else uiPalette.mintText,
-                modifier = Modifier.size(19.dp)
-            )
-        }
-
-        if (item.kind != PlayableKind.LIVE) {
-            IconButton(onClick = onDownloadClick, modifier = Modifier.size(34.dp)) {
-                if (isDownloading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = RadiosaliColors.PurpleAccent)
-                } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                // Approved circular mint Play/Pause button
+                IconButton(
+                    onClick = onPlayClick,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isCurrent) RadiosaliColors.MintPrimary else uiPalette.mintSoftBg
+                        )
+                ) {
                     Icon(
-                        imageVector = if (isDownloaded) Icons.Rounded.Check else Icons.Rounded.Download,
-                        contentDescription = "دانلود",
-                        tint = if (isDownloaded) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        imageVector = if (isCurrent && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isCurrent && isPlaying) "توقف" else "پخش",
+                        tint = if (isCurrent) Color.White else uiPalette.mintText,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-            }
-            IconButton(onClick = onAddPlaylistClick, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.CreateNewFolder,
-                    contentDescription = "افزودن به پلی‌لیست",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
 
-        IconButton(onClick = onLikeClick, modifier = Modifier.size(34.dp)) {
-            Icon(
-                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = "علاقه‌مندی",
-                tint = if (isLiked) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
+                // Minimal overflow menu keeping secondary actions out of the row
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "گزینه‌های بیشتر",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = uiPalette.cardBg
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                            Column {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isLiked) "حذف از علاقه‌مندی‌ها" else "افزودن به علاقه‌مندی‌ها",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = null,
+                                            tint = if (isLiked) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onLikeClick()
+                                    }
+                                )
+
+                                if (item.kind != PlayableKind.LIVE) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = when {
+                                                    isDownloaded -> "ذخیره شده آفلاین"
+                                                    isDownloading -> "در حال دانلود..."
+                                                    else -> "دانلود آفلاین"
+                                                },
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            if (isDownloading) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = RadiosaliColors.PurpleAccent
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = if (isDownloaded) Icons.Rounded.Check else Icons.Rounded.Download,
+                                                    contentDescription = null,
+                                                    tint = if (isDownloaded) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onDownloadClick()
+                                        }
+                                    )
+
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "افزودن به پلی‌لیست",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CreateNewFolder,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onAddPlaylistClick()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
+

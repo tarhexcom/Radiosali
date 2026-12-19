@@ -78,3 +78,37 @@ export function formatPersianCount(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '۰';
   return new Intl.NumberFormat('fa-IR').format(value);
 }
+
+const RTL_SCRIPT_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g;
+const LATIN_SCRIPT_REGEX = /[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/g;
+
+export function detectTextDir(text: string | null | undefined): 'ltr' | 'rtl' {
+  if (!text) return 'rtl';
+  const rtlMatches = text.match(RTL_SCRIPT_REGEX);
+  const latinMatches = text.match(LATIN_SCRIPT_REGEX);
+  const rtlCount = rtlMatches ? rtlMatches.length : 0;
+  const latinCount = latinMatches ? latinMatches.length : 0;
+  if (latinCount > 0 && latinCount >= rtlCount) return 'ltr';
+  return 'rtl';
+}
+
+export function detectListDir(
+  items: { title: string; artist: string }[] | undefined,
+  fallbackItem?: { title: string; artist: string }
+): 'ltr' | 'rtl' {
+  if (items && items.length > 0) {
+    const sample = items.slice(0, 30);
+    let ltrCount = 0;
+    for (const entry of sample) {
+      if (detectTextDir(`${entry.title} ${entry.artist}`) === 'ltr') {
+        ltrCount += 1;
+      }
+    }
+    return ltrCount * 2 >= sample.length ? 'ltr' : 'rtl';
+  }
+  if (fallbackItem) {
+    return detectTextDir(`${fallbackItem.title} ${fallbackItem.artist}`);
+  }
+  return 'rtl';
+}
+

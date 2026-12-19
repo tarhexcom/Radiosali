@@ -484,8 +484,12 @@ fun HomeScreen(
         if (popularPlayables.isNotEmpty()) {
             item {
                 RsCard(shape = RoundedCornerShape(24.dp)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val popularIsLtr = remember(popularPlayables) { LyricsParser.isLtrPlayables(popularPlayables) }
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             SectionHeader("محبوب‌ترین آهنگ‌ها", "بیشتر") { onNavigateExplore(ExploreSection.TRACKS) }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
@@ -516,7 +520,10 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
                         popularPlayables.take(8).forEachIndexed { idx, item ->
                             TrackRow(
                                 item = item,
@@ -526,6 +533,7 @@ fun HomeScreen(
                                 isLiked = item.uid in likedIds,
                                 isDownloaded = item.uid in downloadedIds,
                                 isDownloading = item.uid in downloadingIds,
+                                isLtr = popularIsLtr,
                                 onPlayClick = {
                                     if (playerState.currentItem?.uid == item.uid) onTogglePlay()
                                     else onPlayItem(item, popularPlayables)

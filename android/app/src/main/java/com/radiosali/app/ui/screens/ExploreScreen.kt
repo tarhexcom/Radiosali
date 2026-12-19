@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -93,7 +94,45 @@ fun ExploreScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    val loadMoreArtists: () -> Unit = {
+        if (!artistsLoading && artistsHasMore) {
+            artistsLoading = true
+            scope.launch {
+                val res = runCatching {
+                    NetworkModule.api.getArtistsPage(page = artistsPage + 1, perPage = 36)
+                }.getOrNull()
+                if (res != null && res.data.isNotEmpty()) {
+                    artistsList = (artistsList + res.data).distinctBy { it.id }
+                    artistsPage++
+                    artistsHasMore = res.meta?.hasMore ?: res.hasNextPage
+                } else {
+                    artistsHasMore = false
+                }
+                artistsLoading = false
+            }
+        }
+    }
+
+    val shouldLoadMoreArtists by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 3
+        }
+    }
+
+    LaunchedEffect(shouldLoadMoreArtists, section, artistsHasMore, artistsLoading) {
+        if (section == ExploreSection.ARTISTS && shouldLoadMoreArtists && artistsHasMore && !artistsLoading) {
+            loadMoreArtists()
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
@@ -282,6 +321,7 @@ fun ExploreScreen(
                     // Priority 2: Tracks
                     if (res.tracks.isNotEmpty()) {
                         val playables = res.tracks.map { it.toPlayable() }
+                        val listIsLtr = LyricsParser.isLtrPlayables(playables)
                         item {
                             Text(
                                 "موزیک‌های مرتبط",
@@ -298,6 +338,7 @@ fun ExploreScreen(
                                 isLiked = item.uid in likedIds,
                                 isDownloaded = item.uid in downloadedIds,
                                 isDownloading = item.uid in downloadingIds,
+                                isLtr = listIsLtr,
                                 onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, playables) },
                                 onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
                                 onLikeClick = { onToggleLike(item) },
@@ -528,7 +569,10 @@ fun ExploreScreen(
             }
 
             ExploreSection.ARTISTS -> {
-                items(artistsList.chunked(3)) { rowItems ->
+                items(
+                    items = artistsList.chunked(3),
+                    key = { row -> "art-${row.firstOrNull()?.id ?: 0}" }
+                ) { rowItems ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                         rowItems.forEach { art ->
                             RsCard(
@@ -567,41 +611,45 @@ fun ExploreScreen(
                         repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                if (artistsHasMore) {
-                    item {
-                        val scope = rememberCoroutineScope()
-                        Button(
-                            onClick = {
-                                if (!artistsLoading) {
-                                    artistsLoading = true
-                                    scope.launch {
-                                        val res = runCatching {
-                                            NetworkModule.api.getArtistsPage(page = artistsPage + 1, perPage = 36)
-                                        }.getOrNull()
-                                        if (res != null) {
-                                            artistsList = (artistsList + res.data).distinctBy { it.id }
-                                            artistsPage++
-                                            artistsHasMore = res.meta?.hasMore ?: false
-                                        } else {
-                                            artistsHasMore = false
-                                        }
-                                        artistsLoading = false
-                                    }
-                                }
-                            },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = RadiosaliColors.MintPrimary,
-                                contentColor = Color.White
-                            ),
+                if (artistsHasMore || artistsLoading) {
+                    item(key = "artists-load-more") {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp)
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                if (artistsLoading) "در حال بارگذاری..." else "بارگذاری هنرمندان بیشتر",
-                                fontWeight = FontWeight.Bold
-                            )
+                            if (artistsLoading) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = RadiosaliColors.MintPrimary
+                                    )
+                                    Text(
+                                        "در حال بارگذاری هنرمندان بیشتر...",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = loadMoreArtists,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RadiosaliColors.MintPrimary,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                ) {
+                                    Text("بارگذاری هنرمندان بیشتر", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }
@@ -609,6 +657,7 @@ fun ExploreScreen(
 
             ExploreSection.TRACKS -> {
                 val playables = catalog.popularTracks.map { it.toPlayable() }
+                val listIsLtr = LyricsParser.isLtrPlayables(playables)
                 items(playables, key = { it.uid }) { item ->
                     TrackRow(
                         item = item,
@@ -617,6 +666,7 @@ fun ExploreScreen(
                         isLiked = item.uid in likedIds,
                         isDownloaded = item.uid in downloadedIds,
                         isDownloading = item.uid in downloadingIds,
+                        isLtr = listIsLtr,
                         onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, playables) },
                         onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
                         onLikeClick = { onToggleLike(item) },

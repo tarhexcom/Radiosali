@@ -4,17 +4,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.radiosali.app.domain.model.*
+import com.radiosali.app.domain.util.LyricsParser
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.ui.components.CardMetrics
 import com.radiosali.app.ui.components.ChannelBannerCard
@@ -73,14 +74,42 @@ fun LiveRadioScreen(
 @Composable
 fun SpokenScreen(
     podcasts: List<RadioPodcast>,
+    podcastsTotal: Int = podcasts.size,
+    podcastsHasMore: Boolean = false,
+    podcastsLoadingMore: Boolean = false,
     audiobooks: List<RadioAudiobook>,
+    audiobooksTotal: Int = audiobooks.size,
+    audiobooksHasMore: Boolean = false,
+    audiobooksLoadingMore: Boolean = false,
     hasPlayer: Boolean,
+    onLoadMorePodcasts: () -> Unit = {},
+    onLoadMoreAudiobooks: () -> Unit = {},
     onOpenDetail: (DetailRoute) -> Unit
 ) {
     val palette = MaterialTheme.radiosali
     var tab by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+
+    val activeHasMore = if (tab == 0) podcastsHasMore else audiobooksHasMore
+    val activeLoading = if (tab == 0) podcastsLoadingMore else audiobooksLoadingMore
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            totalItems > 0 && lastVisible >= totalItems - 3
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore, tab, activeHasMore, activeLoading) {
+        if (shouldLoadMore && activeHasMore && !activeLoading) {
+            if (tab == 0) onLoadMorePodcasts() else onLoadMoreAudiobooks()
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
@@ -92,7 +121,7 @@ fun SpokenScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "پادکست‌ها و کتاب‌های صوتی",
@@ -101,18 +130,23 @@ fun SpokenScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "منتخب پادکست‌های فارسی و کتاب‌های صوتی شنیدنی",
+                    text = "آرشیو ${LyricsParser.formatPersianCount(maxOf(podcastsTotal, podcasts.size))} پادکست و ${LyricsParser.formatPersianCount(maxOf(audiobooksTotal, audiobooks.size))} کتاب صوتی با بارگذاری تدریجی",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
-        item {
+        item(key = "tabs") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    label = { Text("پادکست‌ها", fontWeight = FontWeight.Bold) },
+                    label = {
+                        Text(
+                            "پادکست‌ها (${LyricsParser.formatPersianCount(maxOf(podcastsTotal, podcasts.size))})",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
                     shape = CircleShape,
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
@@ -130,7 +164,12 @@ fun SpokenScreen(
                 FilterChip(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    label = { Text("کتاب‌های صوتی", fontWeight = FontWeight.Bold) },
+                    label = {
+                        Text(
+                            "کتاب‌های صوتی (${LyricsParser.formatPersianCount(maxOf(audiobooksTotal, audiobooks.size))})",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
                     shape = CircleShape,
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
@@ -148,7 +187,10 @@ fun SpokenScreen(
             }
         }
         if (tab == 0) {
-            items(podcasts.chunked(2)) { pair ->
+            items(
+                items = podcasts.chunked(2),
+                key = { pair -> "pod-${pair.firstOrNull()?.id ?: 0}" }
+            ) { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                     pair.forEach { pod ->
                         MediaSquareCard(
@@ -164,7 +206,10 @@ fun SpokenScreen(
                 }
             }
         } else {
-            items(audiobooks.chunked(2)) { pair ->
+            items(
+                items = audiobooks.chunked(2),
+                key = { pair -> "book-${pair.firstOrNull()?.id ?: 0}" }
+            ) { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
                     pair.forEach { book ->
                         MediaSquareCard(
@@ -177,6 +222,41 @@ fun SpokenScreen(
                         )
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        if (activeLoading || activeHasMore) {
+            item(key = "load-more-$tab") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeLoading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = RadiosaliColors.MintPrimary
+                            )
+                            Text(
+                                text = "در حال دریافت موارد بیشتر...",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { if (tab == 0) onLoadMorePodcasts() else onLoadMoreAudiobooks() },
+                            shape = CircleShape
+                        ) {
+                            Text("بارگذاری موارد بیشتر", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }

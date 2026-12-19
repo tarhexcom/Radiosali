@@ -32,6 +32,7 @@ export const Artwork: React.FC<ArtworkProps> = ({
             src={mosaicFailed[idx] ? FALLBACK_ARTWORK : tileUrl}
             alt={idx === 0 ? alt : ''}
             loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setMosaicFailed((prev) => ({ ...prev, [idx]: true }))}
             className="w-full h-full object-cover"
@@ -49,6 +50,7 @@ export const Artwork: React.FC<ArtworkProps> = ({
         src={effectiveSrc}
         alt={alt}
         loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => {
           if (!failed) setFailed(true);

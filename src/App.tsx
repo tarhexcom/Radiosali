@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   BookHeadphones,
   Compass,
@@ -11,8 +11,6 @@ import {
   Sun,
   User,
 } from 'lucide-react';
-import { DetailPanel } from './components/DetailPanel';
-import { NowPlayingSheet } from './components/NowPlayingSheet';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlayerBar } from './components/PlayerBar';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
@@ -48,12 +46,36 @@ import type {
   RadioPodcast,
   RadioTrack,
 } from './types/radio';
-import { ExploreView } from './views/ExploreView';
 import { HomeView } from './views/HomeView';
-import { LibraryView } from './views/LibraryView';
-import { LiveRadioView } from './views/LiveRadioView';
-import { ProfileView } from './views/ProfileView';
-import { SpokenView } from './views/SpokenView';
+
+const DetailPanel = lazy(() =>
+  import('./components/DetailPanel').then((m) => ({ default: m.DetailPanel }))
+);
+const NowPlayingSheet = lazy(() =>
+  import('./components/NowPlayingSheet').then((m) => ({ default: m.NowPlayingSheet }))
+);
+const ExploreView = lazy(() =>
+  import('./views/ExploreView').then((m) => ({ default: m.ExploreView }))
+);
+const LiveRadioView = lazy(() =>
+  import('./views/LiveRadioView').then((m) => ({ default: m.LiveRadioView }))
+);
+const SpokenView = lazy(() =>
+  import('./views/SpokenView').then((m) => ({ default: m.SpokenView }))
+);
+const LibraryView = lazy(() =>
+  import('./views/LibraryView').then((m) => ({ default: m.LibraryView }))
+);
+const ProfileView = lazy(() =>
+  import('./views/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+
+const PageLazyFallback: React.FC = () => (
+  <div className="py-20 flex flex-col items-center justify-center gap-3 text-sm font-medium text-[#9297A3] dark:text-zinc-400">
+    <Loader2 className="w-6 h-6 animate-spin text-[#39C9AD]" />
+    <span>در حال بارگذاری صفحه...</span>
+  </div>
+);
 
 const THEME_KEY = 'radiosali_theme_v2';
 const LANG_KEY = 'radiosali_lang_v1';
@@ -179,8 +201,8 @@ const RadioAppShell: React.FC = () => {
           fetchAlbums(60),
           fetchArtistsPage({ page: 1, perPage: 24, sort: 'popular' }),
           fetchGenres(80),
-          fetchPodcastsPage(1, 40),
-          fetchAudiobooksPage(1, 40),
+          fetchPodcastsPage(1, 16),
+          fetchAudiobooksPage(1, 16),
         ]);
       setLiveChannels(live);
       setPlaylists(pls);
@@ -552,61 +574,65 @@ const RadioAppShell: React.FC = () => {
                 <span>{isFa ? 'تلاش مجدد' : 'Retry'}</span>
               </button>
             </div>
-          ) : currentDetail ? (
-            <DetailPanel
-              detail={currentDetail}
-              onBack={handleBack}
-              onOpenDetail={handleOpenDetail}
-            />
-          ) : activeTab === 'home' ? (
-            <HomeView
-              language={language}
-              liveChannels={liveChannels}
-              playlists={playlists}
-              featuredTracks={featuredTracks}
-              recentTracks={recentTracks}
-              popularTracks={popularTracks}
-              albums={albums}
-              artists={artists}
-              genres={genres}
-              podcasts={podcasts}
-              audiobooks={audiobooks}
-              bannerSlots={bannerSlots}
-              onNavigateTab={handleSelectTab}
-              onNavigateExplore={handleNavigateExplore}
-              onSelectGenre={handleGenreFromHome}
-              onOpenDetail={handleOpenDetail}
-            />
-          ) : activeTab === 'live' ? (
-            <LiveRadioView channels={liveChannels} />
-          ) : activeTab === 'explore' ? (
-            <ExploreView
-              initialSection={exploreSection}
-              initialQuery={exploreQuery}
-              initialGenre={exploreGenre}
-              genres={genres}
-              playlists={playlists}
-              initialAlbums={albums}
-              initialPopularTracks={popularTracks}
-              onOpenDetail={handleOpenDetail}
-            />
-          ) : activeTab === 'spoken' ? (
-            <SpokenView
-              initialPodcasts={podcasts}
-              initialAudiobooks={audiobooks}
-              podcastsTotal={podcastsTotal}
-              audiobooksTotal={audiobooksTotal}
-              onOpenDetail={handleOpenDetail}
-            />
-          ) : activeTab === 'library' ? (
-            <LibraryView onOpenDetail={handleOpenDetail} />
           ) : (
-            <ProfileView
-              theme={theme}
-              onToggleTheme={toggleTheme}
-              language={language}
-              onToggleLanguage={toggleLanguage}
-            />
+            <Suspense fallback={<PageLazyFallback />}>
+              {currentDetail ? (
+                <DetailPanel
+                  detail={currentDetail}
+                  onBack={handleBack}
+                  onOpenDetail={handleOpenDetail}
+                />
+              ) : activeTab === 'home' ? (
+                <HomeView
+                  language={language}
+                  liveChannels={liveChannels}
+                  playlists={playlists}
+                  featuredTracks={featuredTracks}
+                  recentTracks={recentTracks}
+                  popularTracks={popularTracks}
+                  albums={albums}
+                  artists={artists}
+                  genres={genres}
+                  podcasts={podcasts}
+                  audiobooks={audiobooks}
+                  bannerSlots={bannerSlots}
+                  onNavigateTab={handleSelectTab}
+                  onNavigateExplore={handleNavigateExplore}
+                  onSelectGenre={handleGenreFromHome}
+                  onOpenDetail={handleOpenDetail}
+                />
+              ) : activeTab === 'live' ? (
+                <LiveRadioView channels={liveChannels} />
+              ) : activeTab === 'explore' ? (
+                <ExploreView
+                  initialSection={exploreSection}
+                  initialQuery={exploreQuery}
+                  initialGenre={exploreGenre}
+                  genres={genres}
+                  playlists={playlists}
+                  initialAlbums={albums}
+                  initialPopularTracks={popularTracks}
+                  onOpenDetail={handleOpenDetail}
+                />
+              ) : activeTab === 'spoken' ? (
+                <SpokenView
+                  initialPodcasts={podcasts}
+                  initialAudiobooks={audiobooks}
+                  podcastsTotal={podcastsTotal}
+                  audiobooksTotal={audiobooksTotal}
+                  onOpenDetail={handleOpenDetail}
+                />
+              ) : activeTab === 'library' ? (
+                <LibraryView onOpenDetail={handleOpenDetail} />
+              ) : (
+                <ProfileView
+                  theme={theme}
+                  onToggleTheme={toggleTheme}
+                  language={language}
+                  onToggleLanguage={toggleLanguage}
+                />
+              )}
+            </Suspense>
           )}
         </main>
       </div>
@@ -647,7 +673,11 @@ const RadioAppShell: React.FC = () => {
       <PlaylistPickerModal />
 
       {/* Full-Screen Now Playing / Lyrics / Queue Sheet */}
-      <NowPlayingSheet />
+      {isNowPlayingOpen && (
+        <Suspense fallback={null}>
+          <NowPlayingSheet />
+        </Suspense>
+      )}
     </div>
   );
 };

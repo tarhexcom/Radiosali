@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Artwork } from '../components/Artwork';
 import { ChannelBannerCard } from '../components/ChannelBanner';
+import { LazySentinel, useLazySlice } from '../components/LazySentinel';
 import { MEDIA_GRID_CLASS, MediaCard, PLAYLIST_GRID_CLASS } from '../components/MediaCard';
 import { TrackRow } from '../components/TrackRow';
 import { usePlayer } from '../context/PlayerContext';
@@ -376,6 +377,20 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       : trackCategory === 'featured'
       ? featuredList
       : recommendedList;
+
+  const activeTracksPlayables = useMemo(
+    () => activeTracksList.map(trackToPlayable),
+    [activeTracksList]
+  );
+
+  const albumsSlice = useLazySlice(albumsList, 20, 20, albumQuery);
+  const playlistsSlice = useLazySlice(
+    filteredPlaylists,
+    24,
+    24,
+    `${playlistHierarchy}:${playlistStyle}:${playlistQuery}`
+  );
+  const tracksSlice = useLazySlice(activeTracksList, 25, 25, trackCategory);
 
   const hasAnyResult =
     (results &&
@@ -842,19 +857,13 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 ))}
               </div>
 
-              {artistsHasMore && (
-                <div className="pt-4 flex justify-center">
-                  <button
-                    type="button"
-                    onClick={loadMoreArtists}
-                    disabled={artistsLoading}
-                    className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-[#39C9AD] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#54D5BD] transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    {artistsLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>بارگذاری هنرمندان بیشتر</span>
-                  </button>
-                </div>
-              )}
+              <LazySentinel
+                hasMore={artistsHasMore}
+                loading={artistsLoading}
+                onLoadMore={loadMoreArtists}
+                label="بارگذاری هنرمندان بیشتر"
+                loadingLabel="در حال دریافت هنرمندان بیشتر..."
+              />
             </>
           )}
         </div>
@@ -892,22 +901,29 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           ) : albumsList.length === 0 ? (
             <p className="py-16 text-center text-sm text-[#9297A3]">آلبومی یافت نشد.</p>
           ) : (
-            <div className={MEDIA_GRID_CLASS}>
-              {albumsList.map((alb) => (
-                <MediaCard
-                  key={alb.id}
-                  image={alb.image_url}
-                  title={alb.title}
-                  subtitle={`${alb.artists?.[0]?.name || 'آلبوم'}${
-                    alb.tracks_count ? ` · ${formatPersianCount(alb.tracks_count)} قطعه` : ''
-                  }`}
-                  showPlayButton
-                  onClick={() =>
-                    onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
-                  }
-                />
-              ))}
-            </div>
+            <>
+              <div className={MEDIA_GRID_CLASS}>
+                {albumsSlice.visibleItems.map((alb) => (
+                  <MediaCard
+                    key={alb.id}
+                    image={alb.image_url}
+                    title={alb.title}
+                    subtitle={`${alb.artists?.[0]?.name || 'آلبوم'}${
+                      alb.tracks_count ? ` · ${formatPersianCount(alb.tracks_count)} قطعه` : ''
+                    }`}
+                    showPlayButton
+                    onClick={() =>
+                      onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
+                    }
+                  />
+                ))}
+              </div>
+              <LazySentinel
+                hasMore={albumsSlice.hasMore}
+                onLoadMore={albumsSlice.loadMore}
+                label="نمایش آلبوم‌های بیشتر"
+              />
+            </>
           )}
         </div>
       )}
@@ -987,22 +1003,29 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           {filteredPlaylists.length === 0 ? (
             <p className="py-16 text-center text-sm text-[#9297A3]">پلی‌لیستی با این فیلتر یافت نشد.</p>
           ) : (
-            <div className={PLAYLIST_GRID_CLASS}>
-              {filteredPlaylists.map((pl) => (
-                <ChannelBannerCard
-                  key={pl.id}
-                  channel={pl}
-                  onClick={() =>
-                    onOpenDetail({
-                      type: 'playlist',
-                      slug: pl.slug,
-                      title: pl.name,
-                      channel: pl,
-                    })
-                  }
-                />
-              ))}
-            </div>
+            <>
+              <div className={PLAYLIST_GRID_CLASS}>
+                {playlistsSlice.visibleItems.map((pl) => (
+                  <ChannelBannerCard
+                    key={pl.id}
+                    channel={pl}
+                    onClick={() =>
+                      onOpenDetail({
+                        type: 'playlist',
+                        slug: pl.slug,
+                        title: pl.name,
+                        channel: pl,
+                      })
+                    }
+                  />
+                ))}
+              </div>
+              <LazySentinel
+                hasMore={playlistsSlice.hasMore}
+                onLoadMore={playlistsSlice.loadMore}
+                label="نمایش پلی‌لیست‌های بیشتر"
+              />
+            </>
           )}
         </div>
       )}
@@ -1038,19 +1061,26 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               <span>در حال دریافت قطعات...</span>
             </div>
           ) : (
-            <div className="rounded-3xl rs-card p-3 sm:p-5 grid grid-cols-1 xl:grid-cols-2 gap-x-6 gap-y-1">
-              {activeTracksList.map((tr, idx) => (
-                <TrackRow
-                  key={`${tr.id}-${idx}`}
-                  item={trackToPlayable(tr)}
-                  index={idx}
-                  queue={activeTracksList.map(trackToPlayable)}
-                  onArtistClick={(slug, name) =>
-                    onOpenDetail({ type: 'artist', slug, title: name })
-                  }
-                />
-              ))}
-            </div>
+            <>
+              <div className="rounded-3xl rs-card p-3 sm:p-5 grid grid-cols-1 xl:grid-cols-2 gap-x-6 gap-y-1">
+                {tracksSlice.visibleItems.map((tr, idx) => (
+                  <TrackRow
+                    key={`${tr.id}-${idx}`}
+                    item={trackToPlayable(tr)}
+                    index={idx}
+                    queue={activeTracksPlayables}
+                    onArtistClick={(slug, name) =>
+                      onOpenDetail({ type: 'artist', slug, title: name })
+                    }
+                  />
+                ))}
+              </div>
+              <LazySentinel
+                hasMore={tracksSlice.hasMore}
+                onLoadMore={tracksSlice.loadMore}
+                label="نمایش قطعات بیشتر"
+              />
+            </>
           )}
         </div>
       )}

@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { Artwork } from '../components/Artwork';
+import { LazySentinel, useLazySlice } from '../components/LazySentinel';
 import { TrackRow } from '../components/TrackRow';
 import { usePlayer } from '../context/PlayerContext';
 import { formatBytes } from '../services/offlineCache';
@@ -54,6 +55,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenDetail }) => {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [offlineQuery, setOfflineQuery] = useState('');
+
+  const likedSlice = useLazySlice(likedItems, 25, 25, subTab);
+  const recentSlice = useLazySlice(recentItems, 25, 25, subTab);
 
   const completedDownloads = useMemo(
     () => downloads.filter((d) => d.status === 'completed'),
@@ -161,19 +165,26 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenDetail }) => {
               </p>
             </div>
           ) : (
-            <div className="rounded-3xl rs-card p-3 sm:p-5 space-y-1">
-              {likedItems.map((item, idx) => (
-                <TrackRow
-                  key={item.uid}
-                  item={item}
-                  index={idx}
-                  queue={likedItems}
-                  onArtistClick={(slug, name) =>
-                    onOpenDetail({ type: 'artist', slug, title: name })
-                  }
-                />
-              ))}
-            </div>
+            <>
+              <div className="rounded-3xl rs-card p-3 sm:p-5 space-y-1">
+                {likedSlice.visibleItems.map((item, idx) => (
+                  <TrackRow
+                    key={item.uid}
+                    item={item}
+                    index={idx}
+                    queue={likedItems}
+                    onArtistClick={(slug, name) =>
+                      onOpenDetail({ type: 'artist', slug, title: name })
+                    }
+                  />
+                ))}
+              </div>
+              <LazySentinel
+                hasMore={likedSlice.hasMore}
+                onLoadMore={likedSlice.loadMore}
+                label="نمایش موارد بیشتر"
+              />
+            </>
           )}
         </section>
       )}
@@ -624,19 +635,26 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenDetail }) => {
               </p>
             </div>
           ) : (
-            <div className="rounded-3xl rs-card p-3 sm:p-5 space-y-1">
-              {recentItems.map((item, idx) => (
-                <TrackRow
-                  key={`${item.uid}-${idx}`}
-                  item={item}
-                  index={idx}
-                  queue={recentItems}
-                  onArtistClick={(slug, name) =>
-                    onOpenDetail({ type: 'artist', slug, title: name })
-                  }
-                />
-              ))}
-            </div>
+            <>
+              <div className="rounded-3xl rs-card p-3 sm:p-5 space-y-1">
+                {recentSlice.visibleItems.map((item, idx) => (
+                  <TrackRow
+                    key={`${item.uid}-${idx}`}
+                    item={item}
+                    index={idx}
+                    queue={recentItems}
+                    onArtistClick={(slug, name) =>
+                      onOpenDetail({ type: 'artist', slug, title: name })
+                    }
+                  />
+                ))}
+              </div>
+              <LazySentinel
+                hasMore={recentSlice.hasMore}
+                onLoadMore={recentSlice.loadMore}
+                label="نمایش موارد بیشتر"
+              />
+            </>
           )}
         </section>
       )}

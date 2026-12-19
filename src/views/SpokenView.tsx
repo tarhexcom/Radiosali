@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Loader2, Mic, Search, X } from 'lucide-react';
+import { LazySentinel } from '../components/LazySentinel';
 import { MEDIA_GRID_CLASS, MediaCard } from '../components/MediaCard';
-import { fetchAllAudiobooks, fetchAllPodcasts } from '../services/radioApi';
+import { fetchAudiobooksPage, fetchPodcastsPage } from '../services/radioApi';
 import type { DetailView, RadioAudiobook, RadioPodcast } from '../types/radio';
 import { formatPersianCount } from '../utils/lyrics';
 
@@ -12,6 +13,8 @@ interface SpokenViewProps {
   audiobooksTotal: number;
   onOpenDetail: (detail: DetailView) => void;
 }
+
+const PAGE_SIZE = 24;
 
 export const SpokenView: React.FC<SpokenViewProps> = ({
   initialPodcasts,
@@ -27,50 +30,88 @@ export const SpokenView: React.FC<SpokenViewProps> = ({
   const [audiobooks, setAudiobooks] = useState<RadioAudiobook[]>(initialAudiobooks);
   const [podTotal, setPodTotal] = useState(podcastsTotal);
   const [bookTotal, setBookTotal] = useState(audiobooksTotal);
-  const [loadingAllPods, setLoadingAllPods] = useState(false);
-  const [loadingAllBooks, setLoadingAllBooks] = useState(false);
-  const [allPodsLoaded, setAllPodsLoaded] = useState(false);
-  const [allBooksLoaded, setAllBooksLoaded] = useState(false);
 
-  // Automatically fetch full 178 podcasts and 139 audiobooks in background once user enters Spoken view
+  const [podPage, setPodPage] = useState(initialPodcasts.length > 0 ? 1 : 0);
+  const [bookPage, setBookPage] = useState(initialAudiobooks.length > 0 ? 1 : 0);
+  const [podHasMore, setPodHasMore] = useState(
+    initialPodcasts.length === 0 || (podcastsTotal > 0 && initialPodcasts.length < podcastsTotal)
+  );
+  const [bookHasMore, setBookHasMore] = useState(
+    initialAudiobooks.length === 0 ||
+      (audiobooksTotal > 0 && initialAudiobooks.length < audiobooksTotal)
+  );
+  const [loadingPods, setLoadingPods] = useState(false);
+  const [loadingBooks, setLoadingBooks] = useState(false);
+
+  const podLoadingRef = useRef(false);
+  const bookLoadingRef = useRef(false);
+
+  const loadMorePodcasts = useCallback(async () => {
+    if (podLoadingRef.current || !podHasMore) return;
+    podLoadingRef.current = true;
+    setLoadingPods(true);
+    try {
+      const nextPage = podPage + 1;
+      const res = await fetchPodcastsPage(nextPage, PAGE_SIZE);
+      setPodcasts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const merged = [...prev, ...res.data.filter((p) => !seen.has(p.id))];
+        setPodHasMore(res.hasNextPage || (res.total > 0 && merged.length < res.total));
+        return merged;
+      });
+      setPodPage(nextPage);
+      if (res.total > 0) setPodTotal(res.total);
+      if (res.data.length === 0) setPodHasMore(false);
+    } catch {
+      setPodHasMore(false);
+    } finally {
+      podLoadingRef.current = false;
+      setLoadingPods(false);
+    }
+  }, [podHasMore, podPage]);
+
+  const loadMoreAudiobooks = useCallback(async () => {
+    if (bookLoadingRef.current || !bookHasMore) return;
+    bookLoadingRef.current = true;
+    setLoadingBooks(true);
+    try {
+      const nextPage = bookPage + 1;
+      const res = await fetchAudiobooksPage(nextPage, PAGE_SIZE);
+      setAudiobooks((prev) => {
+        const seen = new Set(prev.map((b) => b.id));
+        const merged = [...prev, ...res.data.filter((b) => !seen.has(b.id))];
+        setBookHasMore(res.hasNextPage || (res.total > 0 && merged.length < res.total));
+        return merged;
+      });
+      setBookPage(nextPage);
+      if (res.total > 0) setBookTotal(res.total);
+      if (res.data.length === 0) setBookHasMore(false);
+    } catch {
+      setBookHasMore(false);
+    } finally {
+      bookLoadingRef.current = false;
+      setLoadingBooks(false);
+    }
+  }, [bookHasMore, bookPage]);
+
+  // Ensure first page is fetched lazily when entering a tab that started empty
   useEffect(() => {
-    let active = true;
-    if (!allPodsLoaded && !loadingAllPods) {
-      setLoadingAllPods(true);
-      fetchAllPodcasts()
-        .then((res) => {
-          if (!active) return;
-          if (res.items.length > 0) {
-            setPodcasts(res.items);
-            setPodTotal(res.total || res.items.length);
-          }
-          setAllPodsLoaded(true);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (active) setLoadingAllPods(false);
-        });
+    if (section === 'podcasts' && podcasts.length === 0 && podHasMore && !loadingPods) {
+      void loadMorePodcasts();
+    } else if (section === 'audiobooks' && audiobooks.length === 0 && bookHasMore && !loadingBooks) {
+      void loadMoreAudiobooks();
     }
-    if (!allBooksLoaded && !loadingAllBooks) {
-      setLoadingAllBooks(true);
-      fetchAllAudiobooks()
-        .then((res) => {
-          if (!active) return;
-          if (res.items.length > 0) {
-            setAudiobooks(res.items);
-            setBookTotal(res.total || res.items.length);
-          }
-          setAllBooksLoaded(true);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (active) setLoadingAllBooks(false);
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [allPodsLoaded, allBooksLoaded]);
+  }, [
+    section,
+    podcasts.length,
+    audiobooks.length,
+    podHasMore,
+    bookHasMore,
+    loadingPods,
+    loadingBooks,
+    loadMorePodcasts,
+    loadMoreAudiobooks,
+  ]);
 
   const filteredPodcasts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -88,7 +129,8 @@ export const SpokenView: React.FC<SpokenViewProps> = ({
     );
   }, [audiobooks, query]);
 
-  const isLoading = section === 'podcasts' ? loadingAllPods : loadingAllBooks;
+  const isLoading = section === 'podcasts' ? loadingPods : loadingBooks;
+  const activeHasMore = section === 'podcasts' ? podHasMore : bookHasMore;
 
   return (
     <div className="space-y-6">
@@ -160,65 +202,89 @@ export const SpokenView: React.FC<SpokenViewProps> = ({
         {isLoading && (
           <div className="flex items-center gap-2 text-xs text-[#9297A3]">
             <Loader2 className="w-4 h-4 animate-spin text-[#39C9AD]" />
-            <span>در حال تکمیل فهرست کامل...</span>
+            <span>در حال بارگذاری موارد بیشتر...</span>
           </div>
         )}
       </div>
 
       {section === 'podcasts' ? (
-        filteredPodcasts.length === 0 ? (
-          <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">
-            پادکستی با این عبارت پیدا نشد.
-          </p>
-        ) : (
-          <div className={MEDIA_GRID_CLASS}>
-            {filteredPodcasts.map((pod) => (
-              <MediaCard
-                key={pod.id}
-                image={pod.cover_url || pod.image}
-                title={pod.title}
-                subtitle={
-                  [
-                    pod.author_name,
-                    pod.episode_count ? `${formatPersianCount(pod.episode_count)} اپیزود` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ') || 'پادکست فارسی'
-                }
-                accent="purple"
-                onClick={() =>
-                  onOpenDetail({ type: 'podcast', slug: pod.slug, title: pod.title })
-                }
-              />
-            ))}
-          </div>
-        )
-      ) : filteredAudiobooks.length === 0 ? (
-        <p className="py-16 text-center text-sm text-[#9297A3]">
-          کتاب صوتی‌ای با این عبارت پیدا نشد.
-        </p>
+        <>
+          {filteredPodcasts.length === 0 && !loadingPods ? (
+            <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              {activeHasMore
+                ? 'در موارد بارگذاری‌شده پیدا نشد؛ برای جستجو در ادامه فهرست، موارد بیشتر را بارگذاری کنید.'
+                : 'پادکستی با این عبارت پیدا نشد.'}
+            </p>
+          ) : (
+            <div className={MEDIA_GRID_CLASS}>
+              {filteredPodcasts.map((pod) => (
+                <MediaCard
+                  key={pod.id}
+                  image={pod.cover_url || pod.image}
+                  title={pod.title}
+                  subtitle={
+                    [
+                      pod.author_name,
+                      pod.episode_count ? `${formatPersianCount(pod.episode_count)} اپیزود` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'پادکست فارسی'
+                  }
+                  accent="purple"
+                  onClick={() =>
+                    onOpenDetail({ type: 'podcast', slug: pod.slug, title: pod.title })
+                  }
+                />
+              ))}
+            </div>
+          )}
+          <LazySentinel
+            hasMore={podHasMore}
+            loading={loadingPods}
+            onLoadMore={loadMorePodcasts}
+            label="بارگذاری پادکست‌های بیشتر"
+            loadingLabel="در حال دریافت پادکست‌های بیشتر..."
+          />
+        </>
       ) : (
-        <div className={MEDIA_GRID_CLASS}>
-          {filteredAudiobooks.map((book) => (
-            <MediaCard
-              key={book.id}
-              image={book.cover_url || book.image}
-              title={book.title}
-              subtitle={
-                [
-                  book.author_name,
-                  book.chapter_count ? `${formatPersianCount(book.chapter_count)} فصل` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ') || 'کتاب صوتی'
-              }
-              accent="purple"
-              onClick={() =>
-                onOpenDetail({ type: 'audiobook', slug: book.slug, title: book.title })
-              }
-            />
-          ))}
-        </div>
+        <>
+          {filteredAudiobooks.length === 0 && !loadingBooks ? (
+            <p className="py-16 text-center text-sm text-[#9297A3]">
+              {activeHasMore
+                ? 'در موارد بارگذاری‌شده پیدا نشد؛ برای جستجو در ادامه فهرست، موارد بیشتر را بارگذاری کنید.'
+                : 'کتاب صوتی‌ای با این عبارت پیدا نشد.'}
+            </p>
+          ) : (
+            <div className={MEDIA_GRID_CLASS}>
+              {filteredAudiobooks.map((book) => (
+                <MediaCard
+                  key={book.id}
+                  image={book.cover_url || book.image}
+                  title={book.title}
+                  subtitle={
+                    [
+                      book.author_name,
+                      book.chapter_count ? `${formatPersianCount(book.chapter_count)} فصل` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'کتاب صوتی'
+                  }
+                  accent="purple"
+                  onClick={() =>
+                    onOpenDetail({ type: 'audiobook', slug: book.slug, title: book.title })
+                  }
+                />
+              ))}
+            </div>
+          )}
+          <LazySentinel
+            hasMore={bookHasMore}
+            loading={loadingBooks}
+            onLoadMore={loadMoreAudiobooks}
+            label="بارگذاری کتاب‌های صوتی بیشتر"
+            loadingLabel="در حال دریافت کتاب‌های صوتی بیشتر..."
+          />
+        </>
       )}
     </div>
   );

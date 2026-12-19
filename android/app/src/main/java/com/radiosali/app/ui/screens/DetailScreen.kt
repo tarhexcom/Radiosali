@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.data.remote.toPlayable
+import com.radiosali.app.domain.util.LyricsParser
 import com.radiosali.app.domain.model.*
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.ui.components.ArtworkImage
@@ -288,32 +290,40 @@ fun DetailScreen(
             }
 
             if (items.isNotEmpty()) {
-                item {
-                    RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(10.dp)) {
-                            items.forEach { item ->
-                                TrackRow(
-                                    item = item,
-                                    isCurrent = playerState.currentItem?.uid == item.uid,
-                                    isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
-                                    isLiked = item.uid in likedIds,
-                                    isDownloaded = item.uid in downloadedIds,
-                                    isDownloading = item.uid in downloadingIds,
-                                    onPlayClick = {
-                                        if (playerState.currentItem?.uid == item.uid) {
-                                            onTogglePlay()
-                                        } else {
-                                            if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
-                                            onPlayItem(item, items)
-                                        }
-                                    },
-                                    onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
-                                    onLikeClick = { onToggleLike(item) },
-                                    onDownloadClick = { onDownload(item) },
-                                    onAddPlaylistClick = { onAddPlaylist(item) }
-                                )
-                            }
-                        }
+                val listIsLtr = LyricsParser.isLtrPlayables(items)
+                itemsIndexed(
+                    items = items,
+                    key = { idx, it -> "${it.uid}-$idx" }
+                ) { _, item ->
+                    val shape = RoundedCornerShape(18.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.radiosali.cardBg, shape)
+                            .border(1.dp, MaterialTheme.radiosali.cardBorder, shape)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        TrackRow(
+                            item = item,
+                            isCurrent = playerState.currentItem?.uid == item.uid,
+                            isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
+                            isLiked = item.uid in likedIds,
+                            isDownloaded = item.uid in downloadedIds,
+                            isDownloading = item.uid in downloadingIds,
+                            isLtr = listIsLtr,
+                            onPlayClick = {
+                                if (playerState.currentItem?.uid == item.uid) {
+                                    onTogglePlay()
+                                } else {
+                                    if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
+                                    onPlayItem(item, items)
+                                }
+                            },
+                            onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
+                            onLikeClick = { onToggleLike(item) },
+                            onDownloadClick = { onDownload(item) },
+                            onAddPlaylistClick = { onAddPlaylist(item) }
+                        )
                     }
                 }
             }

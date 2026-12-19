@@ -701,8 +701,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {(popularPlayables.length > 0 || cleanGenres.length > 0) && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {popularPlayables.length > 0 && (
-            <div className="lg:col-span-8 rounded-3xl rs-card p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EEEEF2] dark:border-zinc-800/80">
+            <div className="lg:col-span-8 rounded-3xl rs-card p-3 sm:p-5 lg:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-1 pb-3 border-b border-[#EEEEF2] dark:border-zinc-800/80">
                 <div>
                   <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
                     {isFa ? 'محبوب‌ترین آهنگ‌ها' : 'Popular Tracks'}

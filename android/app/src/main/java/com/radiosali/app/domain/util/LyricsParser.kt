@@ -92,4 +92,22 @@ object LyricsParser {
             }
         }
     }
+
+    private val RTL_SCRIPT_REGEX = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\uFB50-\\uFDFF\\uFE70-\\uFEFF]")
+    private val LATIN_SCRIPT_REGEX = Regex("[A-Za-z\\u00C0-\\u024F\\u1E00-\\u1EFF]")
+
+    fun isLtrText(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val rtlCount = RTL_SCRIPT_REGEX.findAll(text).count()
+        val latinCount = LATIN_SCRIPT_REGEX.findAll(text).count()
+        return latinCount > 0 && latinCount >= rtlCount
+    }
+
+    fun isLtrPlayables(items: List<com.radiosali.app.domain.model.PlayableItem>): Boolean {
+        if (items.isEmpty()) return false
+        val sample = items.take(30)
+        val ltrCount = sample.count { isLtrText("${it.title} ${it.artist}") }
+        return ltrCount * 2 >= sample.size
+    }
 }
+

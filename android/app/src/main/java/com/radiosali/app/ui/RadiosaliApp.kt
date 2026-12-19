@@ -229,8 +229,16 @@ fun RadiosaliApp(
                     activeTab == AppTab.SPOKEN -> {
                         SpokenScreen(
                             podcasts = catalog.podcasts,
+                            podcastsTotal = catalog.podcastsTotal,
+                            podcastsHasMore = catalog.podcastsHasMore,
+                            podcastsLoadingMore = catalog.podcastsLoadingMore,
                             audiobooks = catalog.audiobooks,
+                            audiobooksTotal = catalog.audiobooksTotal,
+                            audiobooksHasMore = catalog.audiobooksHasMore,
+                            audiobooksLoadingMore = catalog.audiobooksLoadingMore,
                             hasPlayer = playerState.currentItem != null,
+                            onLoadMorePodcasts = viewModel::loadMorePodcasts,
+                            onLoadMoreAudiobooks = viewModel::loadMoreAudiobooks,
                             onOpenDetail = viewModel::openDetail
                         )
                     }

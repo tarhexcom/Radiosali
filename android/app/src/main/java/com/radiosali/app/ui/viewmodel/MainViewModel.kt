@@ -33,7 +33,15 @@ data class CatalogUiState(
     val artistsTotal: Int = 0,
     val genres: List<RadioGenre> = emptyList(),
     val podcasts: List<RadioPodcast> = emptyList(),
+    val podcastsPage: Int = 1,
+    val podcastsTotal: Int = 0,
+    val podcastsHasMore: Boolean = false,
+    val podcastsLoadingMore: Boolean = false,
     val audiobooks: List<RadioAudiobook> = emptyList(),
+    val audiobooksPage: Int = 1,
+    val audiobooksTotal: Int = 0,
+    val audiobooksHasMore: Boolean = false,
+    val audiobooksLoadingMore: Boolean = false,
     val bannerSlots: Map<String, CentralBannerSlot> = emptyMap()
 )
 
@@ -125,19 +133,26 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
                 val albDef = async { runCatching { api.getAlbums(60).data }.getOrDefault(emptyList()) }
                 val artDef = async { runCatching { api.getArtistsPage(page = 1, perPage = 24) }.getOrNull() }
                 val genDef = async { runCatching { api.getGenres(80).data.filter { !it.name.startsWith("lang:", true) } }.getOrDefault(emptyList()) }
-                val podDef = async { runCatching { api.getPodcastsPage(1, 40).data }.getOrDefault(emptyList()) }
-                val bookDef = async { runCatching { api.getAudiobooksPage(1, 40).data }.getOrDefault(emptyList()) }
+                val podDef = async { runCatching { api.getPodcastsPage(1, 16) }.getOrNull() }
+                val bookDef = async { runCatching { api.getAudiobooksPage(1, 16) }.getOrNull() }
                 val bannersDef = async { BannerEngine.loadBannerSlots(app, prefs.bannerEndpoint.first()) }
 
                 val live = liveDef.await()
                 val pls = plDef.await()
                 val artPage = artDef.await()
+                val podPage = podDef.await()
+                val bookPage = bookDef.await()
                 val banners = bannersDef.await()
 
                 val defaultSlug = pls.firstOrNull { !it.hub }?.slug ?: pls.firstOrNull()?.slug ?: live.firstOrNull()?.slug
                 if (!defaultSlug.isNullOrBlank()) {
                     app.playerController.setDefaultPolicySlug(defaultSlug)
                 }
+
+                val podData = podPage?.data.orEmpty()
+                val podTotal = podPage?.total ?: podData.size
+                val bookData = bookPage?.data.orEmpty()
+                val bookTotal = bookPage?.total ?: bookData.size
 
                 _catalog.value = CatalogUiState(
                     loading = false,
@@ -150,14 +165,72 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
                     artists = artPage?.data.orEmpty(),
                     artistsTotal = artPage?.total ?: 0,
                     genres = genDef.await(),
-                    podcasts = podDef.await(),
-                    audiobooks = bookDef.await(),
+                    podcasts = podData,
+                    podcastsPage = podPage?.page ?: 1,
+                    podcastsTotal = podTotal,
+                    podcastsHasMore = (podPage?.hasNextPage == true) || (podTotal > podData.size),
+                    audiobooks = bookData,
+                    audiobooksPage = bookPage?.page ?: 1,
+                    audiobooksTotal = bookTotal,
+                    audiobooksHasMore = (bookPage?.hasNextPage == true) || (bookTotal > bookData.size),
                     bannerSlots = banners
                 )
             } catch (e: Exception) {
                 _catalog.value = _catalog.value.copy(
                     loading = false,
                     error = "خطا در اتصال به سرور رادیوسالی"
+                )
+            }
+        }
+    }
+
+    fun loadMorePodcasts() {
+        val current = _catalog.value
+        if (current.podcastsLoadingMore || !current.podcastsHasMore) return
+        _catalog.value = current.copy(podcastsLoadingMore = true)
+        viewModelScope.launch {
+            val nextPage = current.podcastsPage + 1
+            val res = runCatching { api.getPodcastsPage(nextPage, 24) }.getOrNull()
+            if (res != null && res.data.isNotEmpty()) {
+                val merged = (current.podcasts + res.data).distinctBy { it.id }
+                val total = if (res.total > 0) res.total else current.podcastsTotal
+                _catalog.value = _catalog.value.copy(
+                    podcasts = merged,
+                    podcastsPage = nextPage,
+                    podcastsTotal = total,
+                    podcastsHasMore = res.hasNextPage || (total > 0 && merged.size < total),
+                    podcastsLoadingMore = false
+                )
+            } else {
+                _catalog.value = _catalog.value.copy(
+                    podcastsHasMore = false,
+                    podcastsLoadingMore = false
+                )
+            }
+        }
+    }
+
+    fun loadMoreAudiobooks() {
+        val current = _catalog.value
+        if (current.audiobooksLoadingMore || !current.audiobooksHasMore) return
+        _catalog.value = current.copy(audiobooksLoadingMore = true)
+        viewModelScope.launch {
+            val nextPage = current.audiobooksPage + 1
+            val res = runCatching { api.getAudiobooksPage(nextPage, 24) }.getOrNull()
+            if (res != null && res.data.isNotEmpty()) {
+                val merged = (current.audiobooks + res.data).distinctBy { it.id }
+                val total = if (res.total > 0) res.total else current.audiobooksTotal
+                _catalog.value = _catalog.value.copy(
+                    audiobooks = merged,
+                    audiobooksPage = nextPage,
+                    audiobooksTotal = total,
+                    audiobooksHasMore = res.hasNextPage || (total > 0 && merged.size < total),
+                    audiobooksLoadingMore = false
+                )
+            } else {
+                _catalog.value = _catalog.value.copy(
+                    audiobooksHasMore = false,
+                    audiobooksLoadingMore = false
                 )
             }
         }
