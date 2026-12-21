@@ -291,21 +291,21 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
             )}
 
             {items.length > 0 && (
-              <div className="flex items-center gap-3 pt-2">
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-2 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={handlePlayAll}
-                  className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-[#39C9AD] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#54D5BD] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-[#39C9AD]/25"
+                  className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-full bg-[#39C9AD] px-5 sm:px-6 py-2.5 text-sm font-bold text-white hover:bg-[#54D5BD] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-[#39C9AD]/25"
                 >
-                  <Play className="w-4 h-4 fill-white" />
+                  <Play className="w-4 h-4 fill-white shrink-0" />
                   <span>پخش همه</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleShufflePlay}
-                  className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 px-5 py-2.5 text-sm font-bold text-[#8171D9] dark:text-[#B5A9F4] hover:bg-[#E4DEFA] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 border border-[#8171D9]/20 dark:border-[#8171D9]/35 px-5 py-2.5 text-sm font-bold text-[#8171D9] dark:text-[#B5A9F4] hover:bg-[#E4DEFA] dark:hover:bg-[#8171D9]/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Shuffle className="w-4 h-4" />
+                  <Shuffle className="w-4 h-4 shrink-0" />
                   <span>پخش تصادفی</span>
                 </button>
               </div>

@@ -495,12 +495,22 @@ fun HomeScreen(
                                 Button(
                                     onClick = { onPlayItem(popularPlayables.first(), popularPlayables) },
                                     shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(containerColor = RadiosaliColors.MintPrimary),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RadiosaliColors.MintPrimary,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                    modifier = Modifier.height(40.dp)
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("پخش همه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "پخش همه",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                                 FilledTonalButton(
                                     onClick = {
@@ -509,14 +519,21 @@ fun HomeScreen(
                                     },
                                     shape = CircleShape,
                                     colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        containerColor = palette.purpleSoftBg,
+                                        contentColor = palette.purpleText
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                    modifier = Modifier.height(40.dp)
                                 ) {
                                     Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("تصادفی", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "تصادفی",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }

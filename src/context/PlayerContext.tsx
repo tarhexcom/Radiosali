@@ -149,11 +149,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const downloadControllersRef = useRef<Map<string, AbortController>>(new Map());
   const defaultPolicySlugRef = useRef<string>('');
   const adPolicyRef = useRef<CentralAdPolicy | null>(null);
-  const tracksSinceAdRef = useRef<{ any: number; voleh: number; commercial: number }>({
-    any: 0,
-    voleh: 0,
-    commercial: 0,
-  });
+  const musicTracksCompletedRef = useRef<number>(0);
+  const adBreakInFlightRef = useRef<boolean>(false);
   const lastAdAtMsRef = useRef<number>(0);
   const adQuartilesRef = useRef<Record<number, boolean>>({});
   const liveBreakTimerRef = useRef<number | null>(null);
@@ -413,40 +410,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [clearStallWatchdog, isMuted, playbackRate, recordRecent, recordRecentPlaylist, revokeActiveBlob, volume]
   );
 
-  const isCentralBreakDue = useCallback((policy: CentralAdPolicy | null): boolean => {
-    if (!policy || policy.enabled === false || policy.ads_disabled) return false;
-    const counts = tracksSinceAdRef.current;
-    const schedules = policy.schedules || [];
-    for (const sch of schedules) {
-      if (!sch || sch.enabled === false) continue;
-      const n = Number(sch.every_n_tracks) || 0;
-      if (n <= 0) continue;
-      const key: 'any' | 'voleh' | 'commercial' =
-        sch.kind === 'commercial' ? 'commercial' : sch.kind === 'voleh' ? 'voleh' : 'any';
-      const since = Number(counts[key]) || Number(counts.any) || 0;
-      if (since >= n) return true;
-    }
-    const everyN = Number(policy.every_n_tracks) || 0;
-    if (everyN > 0 && counts.any >= everyN) return true;
-
-    const everyM = Number(policy.every_m_minutes) || 0;
-    if (everyM > 0 && lastAdAtMsRef.current > 0) {
-      if (Date.now() - lastAdAtMsRef.current >= everyM * 60_000) return true;
-    }
-    return false;
-  }, []);
-
-  const resetAdCounters = useCallback(() => {
-    tracksSinceAdRef.current = { any: 0, voleh: 0, commercial: 0 };
-    lastAdAtMsRef.current = Date.now();
+  const getDueAdKind = useCallback((): 'commercial' | 'voleh' | null => {
+    const count = musicTracksCompletedRef.current;
+    if (count <= 0) return null;
+    // Commercial strictly takes precedence on every 6th track so voleh & commercial never overlap or run back-to-back
+    if (count % 6 === 0) return 'commercial';
+    if (count % 3 === 0) return 'voleh';
+    return null;
   }, []);
 
   const bumpAdCounters = useCallback(() => {
-    tracksSinceAdRef.current = {
-      any: tracksSinceAdRef.current.any + 1,
-      voleh: tracksSinceAdRef.current.voleh + 1,
-      commercial: tracksSinceAdRef.current.commercial + 1,
-    };
+    musicTracksCompletedRef.current += 1;
+  }, []);
+
+  const markAdPlayed = useCallback(() => {
+    lastAdAtMsRef.current = Date.now();
   }, []);
 
   const resumePendingAfterAd = useCallback(() => {
@@ -481,22 +459,31 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       fallbackStart: () => void,
       forcePreRoll = false
     ) => {
+      const isPlayingAdNow = (): boolean => currentItemRef.current?.kind === 'ad';
+      // Never overlap two ads or trigger concurrent ad-break requests
+      if (isPlayingAdNow() || adBreakInFlightRef.current) {
+        fallbackStart();
+        return;
+      }
+
       if (!slug) {
         fallbackStart();
         return;
       }
+
       let policy = adPolicyRef.current;
       if (!policy) {
         policy = await fetchAdPolicy(slug);
         if (policy) updateAdPolicyState(policy);
       }
-      if (!policy || policy.enabled === false || policy.ads_disabled) {
+      if (policy?.ads_disabled) {
         fallbackStart();
         return;
       }
 
+      let preferredKind: 'voleh' | 'commercial' | undefined;
       if (forcePreRoll) {
-        if (!policy.opening_ad && !policy.pre_roll) {
+        if (!policy || policy.enabled === false || (!policy.opening_ad && !policy.pre_roll)) {
           fallbackStart();
           return;
         }
@@ -510,26 +497,47 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch {
           // ignore
         }
-      } else if (!isCentralBreakDue(policy)) {
-        fallbackStart();
-        return;
+        preferredKind = 'voleh';
+      } else if (pending.type === 'live') {
+        if (!policy || policy.enabled === false) {
+          fallbackStart();
+          return;
+        }
+        preferredKind = 'commercial';
+      } else {
+        const due = getDueAdKind();
+        if (!due) {
+          fallbackStart();
+          return;
+        }
+        preferredKind = due;
       }
 
-      resetAdCounters();
+      adBreakInFlightRef.current = true;
       try {
-        const res = await fetchAdBreak(slug, false);
+        const res = await fetchAdBreak(slug, false, preferredKind);
         if (res.ads) updateAdPolicyState(res.ads);
-        if (res.item && (res.item.url || res.item.directUrl)) {
+        if (
+          res.item &&
+          (res.item.url || res.item.directUrl) &&
+          !isPlayingAdNow()
+        ) {
+          markAdPlayed();
+          const adItem: PlayableItem = preferredKind
+            ? { ...res.item, adKind: res.item.adKind || preferredKind }
+            : res.item;
           pendingAfterAdRef.current = pending;
-          startPlayback(res.item);
+          startPlayback(adItem);
           return;
         }
       } catch {
         // Fallback immediately to music/podcast if ad endpoint fails
+      } finally {
+        adBreakInFlightRef.current = false;
       }
       fallbackStart();
     },
-    [isCentralBreakDue, resetAdCounters, startPlayback, updateAdPolicyState]
+    [getDueAdKind, markAdPlayed, startPlayback, updateAdPolicyState]
   );
 
   const playItem = useCallback(
@@ -1159,22 +1167,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const item = currentItemRef.current;
       if (item?.kind === 'ad') {
         reportAdComplete(item.telemetryToken, 100);
-        resetAdCounters();
-        const slug = item.channelSlug || defaultPolicySlugRef.current;
-        if (slug) {
-          fetchAdBreak(slug, true)
-            .then((res) => {
-              if (res.ads) updateAdPolicyState(res.ads);
-              if (res.item && (res.item.url || res.item.directUrl)) {
-                startPlayback(res.item);
-              } else {
-                resumePendingAfterAd();
-              }
-            })
-            .catch(() => resumePendingAfterAd());
-        } else {
-          resumePendingAfterAd();
-        }
+        markAdPlayed();
+        // Never chain a second ad (voleh + commercial) back-to-back; always resume pending content
+        resumePendingAfterAd();
         return;
       }
       if (item?.kind === 'live') {
@@ -1232,11 +1227,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [
     clearStallWatchdog,
     isMuted,
+    markAdPlayed,
     nextTrack,
-    resetAdCounters,
     resumePendingAfterAd,
     startPlayback,
-    updateAdPolicyState,
     volume,
   ]);
 

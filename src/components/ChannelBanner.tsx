@@ -791,21 +791,21 @@ export const ChannelBannerHero: React.FC<ChannelBannerHeroProps> = ({
           </p>
 
           {tracksCount > 0 && onPlayAll && onShufflePlay && (
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={onPlayAll}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-[#39C9AD] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#54D5BD] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-full bg-[#39C9AD] px-5 sm:px-6 py-2.5 text-sm font-bold text-white hover:bg-[#54D5BD] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-[#39C9AD]/25"
               >
-                <Play className="w-4 h-4 fill-white" />
+                <Play className="w-4 h-4 fill-white shrink-0" />
                 <span>پخش همه</span>
               </button>
               <button
                 type="button"
                 onClick={onShufflePlay}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-white/14 hover:bg-white/22 backdrop-blur-md px-5 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 backdrop-blur-md px-5 py-2.5 text-sm font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Shuffle className="w-4 h-4" />
+                <Shuffle className="w-4 h-4 shrink-0" />
                 <span>پخش تصادفی</span>
               </button>
             </div>

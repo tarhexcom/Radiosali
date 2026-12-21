@@ -1,22 +1,37 @@
 package com.radiosali.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.radiosali.app.R
 import com.radiosali.app.domain.model.AppTab
@@ -64,6 +79,12 @@ fun RadiosaliApp(
     val downloadedIds = remember(downloads) { downloads.filter { it.status == "completed" }.map { it.uid }.toSet() }
     val downloadingIds = remember(downloads) { downloads.filter { it.status == "downloading" }.map { it.uid }.toSet() }
     val currentDetail = detailStack.lastOrNull()
+    var minSplashDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(850L)
+        minSplashDone = true
+    }
+    val showSplash = catalog.loading || !minSplashDone
 
     // Android Back button navigation stack priority:
     // 1) Close NowPlayingSheet -> 2) Close playlist picker dialog -> 3) Pop detailStack -> 4) Clear search -> 5) Return to Home tab
@@ -114,36 +135,7 @@ fun RadiosaliApp(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     catalog.loading -> {
-                        val pulseTransition = rememberInfiniteTransition(label = "splashPulse")
-                        val pulseAlpha by pulseTransition.animateFloat(
-                            initialValue = 0.55f,
-                            targetValue = 1f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(900),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "pulseAlpha"
-                        )
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.radiosali_logo),
-                                    contentDescription = "radiosali",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .size(80.dp)
-                                        .alpha(pulseAlpha)
-                                )
-                                Text(
-                                    "در حال اتصال به radiosali...",
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        Box(Modifier.fillMaxSize())
                     }
                     catalog.error != null -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -394,6 +386,193 @@ fun RadiosaliApp(
                 }
             )
         }
+
+        // Fullscreen animated splash screen shown before entering the app until initial load finishes
+        AnimatedVisibility(
+            visible = showSplash,
+            exit = fadeOut(animationSpec = tween(500)) +
+                scaleOut(targetScale = 1.03f, animationSpec = tween(500)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            RadiosaliSplashOverlay(isDark = isDark)
+        }
     }
     }
 }
+
+@Composable
+private fun RadiosaliSplashOverlay(isDark: Boolean) {
+    val palette = MaterialTheme.radiosali
+    val transition = rememberInfiniteTransition(label = "radiosaliSplash")
+
+    val logoScale by transition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "logoScale"
+    )
+    val logoFloatY by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = -8f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "logoFloatY"
+    )
+    val ripple1 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ripple1"
+    )
+    val ripple2 = (ripple1 + 0.5f) % 1f
+    val glowAlpha by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.52f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glowAlpha"
+    )
+    val barProgress by transition.animateFloat(
+        initialValue = -0.4f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "barProgress"
+    )
+
+    val bg = if (isDark) Color(0xFF0B0D11) else Color(0xFFF7F8FA)
+    val cardBg = if (isDark) Color(0xFF13161D) else Color.White
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg),
+        contentAlignment = Alignment.Center
+    ) {
+        // Ambient mint/purple glow behind emblem
+        Box(
+            modifier = Modifier
+                .size(320.dp)
+                .alpha(glowAlpha)
+                .background(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            RadiosaliColors.MintPrimary.copy(alpha = 0.40f),
+                            RadiosaliColors.PurpleAccent.copy(alpha = 0.24f),
+                            Color.Transparent
+                        )
+                    ),
+                    shape = CircleShape
+                )
+        )
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+            modifier = Modifier.padding(horizontal = 24.dp)
+        ) {
+            // Logo badge with dual animated ripple rings
+            Box(
+                modifier = Modifier.size(164.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(144.dp)
+                        .scale(0.8f + ripple1 * 0.85f)
+                        .alpha((1f - ripple1) * 0.65f)
+                        .border(2.dp, RadiosaliColors.MintPrimary.copy(alpha = 0.65f), CircleShape)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(144.dp)
+                        .scale(0.8f + ripple2 * 0.85f)
+                        .alpha((1f - ripple2) * 0.55f)
+                        .border(2.dp, RadiosaliColors.PurpleAccent.copy(alpha = 0.60f), CircleShape)
+                )
+                Surface(
+                    shape = RoundedCornerShape(32.dp),
+                    color = cardBg,
+                    shadowElevation = if (isDark) 12.dp else 8.dp,
+                    modifier = Modifier
+                        .size(116.dp)
+                        .border(1.dp, palette.cardBorder, RoundedCornerShape(32.dp))
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize().padding(20.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.radiosali_logo),
+                            contentDescription = "radiosali",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .offset(y = logoFloatY.dp)
+                                .scale(logoScale)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "radiosali",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    "در حال آماده‌سازی دنیای شنیداری شما...",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Sleek animated progress bar
+            BoxWithConstraints(
+                modifier = Modifier
+                    .width(176.dp)
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(if (isDark) Color(0xFF1F2430) else Color(0xFFEEEEF2))
+            ) {
+                val trackW = maxWidth
+                val barW = trackW * 0.42f
+                Box(
+                    modifier = Modifier
+                        .width(barW)
+                        .fillMaxHeight()
+                        .offset(x = trackW * barProgress)
+                        .clip(CircleShape)
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    RadiosaliColors.MintPrimary,
+                                    RadiosaliColors.TealSecondary,
+                                    RadiosaliColors.PurpleAccent
+                                )
+                            )
+                        )
+                )
+            }
+        }
+    }
+}
+

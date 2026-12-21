@@ -59,9 +59,8 @@ class PlayerController(
     private var controller: MediaController? = null
     private var defaultPolicySlug: String = ""
     private var adPolicy: CentralAdPolicy? = null
-    private var tracksSinceAny = 0
-    private var tracksSinceVoleh = 0
-    private var tracksSinceCommercial = 0
+    private var musicTracksCompleted = 0
+    private var adBreakInFlight = false
     private var lastAdAtMs = 0L
     private val preRollDoneSlugs = mutableSetOf<String>()
     private val sentQuartiles = mutableSetOf<Int>()
@@ -413,26 +412,9 @@ class PlayerController(
         val item = _state.value.currentItem ?: return
         if (item.kind == PlayableKind.AD) {
             reportAdComplete(item.telemetryToken)
-            resetAdCounters()
-            val slug = item.channelSlug ?: defaultPolicySlug
-            if (slug.isNotBlank()) {
-                scope.launch {
-                    try {
-                        val res = api.getAdBreak(slug, continueBurst = 1)
-                        res.ads?.let { adPolicy = it }
-                        val nextAd = res.item?.takeIf { !it.url.isNullOrBlank() || !it.directUrl.isNullOrBlank() }
-                        if (nextAd != null) {
-                            startItemPlayback(nextAd.toPlayable(slug))
-                        } else {
-                            resumePendingAfterAd()
-                        }
-                    } catch (_: Exception) {
-                        resumePendingAfterAd()
-                    }
-                }
-            } else {
-                resumePendingAfterAd()
-            }
+            markAdPlayed()
+            // Never chain a second ad (voleh + commercial) back-to-back; always resume pending content
+            resumePendingAfterAd()
             return
         }
 
@@ -455,6 +437,11 @@ class PlayerController(
         forcePreRoll: Boolean,
         fallback: () -> Unit
     ) {
+        // Never overlap two ads or trigger concurrent ad-break requests
+        if (_state.value.isAdLocked || adBreakInFlight) {
+            fallback()
+            return
+        }
         if (slug.isBlank()) {
             fallback()
             return
@@ -464,69 +451,75 @@ class PlayerController(
             policy = runCatching { api.getChannelNow(slug).ads }.getOrNull()
             if (policy != null) adPolicy = policy
         }
-        if (policy == null || !policy.enabled || policy.adsDisabled) {
+        if (policy?.adsDisabled == true) {
             fallback()
             return
         }
 
-        if (forcePreRoll) {
-            if (!policy.openingAd && !policy.preRoll) {
-                fallback()
-                return
+        val preferredKind: String = when {
+            forcePreRoll -> {
+                if (policy == null || !policy.enabled || (!policy.openingAd && !policy.preRoll)) {
+                    fallback()
+                    return
+                }
+                if (policy.preRollOncePerSession && slug in preRollDoneSlugs) {
+                    fallback()
+                    return
+                }
+                preRollDoneSlugs.add(slug)
+                "voleh"
             }
-            if (policy.preRollOncePerSession && slug in preRollDoneSlugs) {
-                fallback()
-                return
+            pending is PendingAfterAd.Live -> {
+                if (policy == null || !policy.enabled) {
+                    fallback()
+                    return
+                }
+                "commercial"
             }
-            preRollDoneSlugs.add(slug)
-        } else if (!isBreakDue(policy)) {
-            fallback()
-            return
+            else -> {
+                getDueAdKind() ?: run {
+                    fallback()
+                    return
+                }
+            }
         }
 
-        resetAdCounters()
+        adBreakInFlight = true
         try {
-            val res = api.getAdBreak(slug, continueBurst = null)
+            val res = api.getAdBreak(slug, continueBurst = null, kind = preferredKind)
             res.ads?.let { adPolicy = it }
             val adItem = res.item?.takeIf { !it.url.isNullOrBlank() || !it.directUrl.isNullOrBlank() }
-            if (adItem != null) {
+            if (adItem != null && !_state.value.isAdLocked) {
+                markAdPlayed()
+                val playable = adItem.toPlayable(slug).let {
+                    if (it.adKind.isNullOrBlank()) it.copy(adKind = preferredKind) else it
+                }
                 pendingAfterAd = pending
-                startItemPlayback(adItem.toPlayable(slug))
+                startItemPlayback(playable)
                 return
             }
         } catch (_: Exception) {
             // Fall through safely to music/podcast
+        } finally {
+            adBreakInFlight = false
         }
         fallback()
     }
 
-    private fun isBreakDue(policy: CentralAdPolicy): Boolean {
-        for (sch in policy.schedules) {
-            if (!sch.enabled || sch.everyNTracks <= 0) continue
-            val count = when (sch.kind) {
-                "commercial" -> tracksSinceCommercial
-                "voleh" -> tracksSinceVoleh
-                else -> tracksSinceAny
-            }
-            if (maxOf(count, tracksSinceAny) >= sch.everyNTracks) return true
-        }
-        if (policy.everyNTracks > 0 && tracksSinceAny >= policy.everyNTracks) return true
-        if (policy.everyMMinutes > 0 && lastAdAtMs > 0L) {
-            if (System.currentTimeMillis() - lastAdAtMs >= policy.everyMMinutes * 60_000L) return true
-        }
-        return false
+    private fun getDueAdKind(): String? {
+        val count = musicTracksCompleted
+        if (count <= 0) return null
+        // Commercial strictly overrides voleh on every 6th track so they never overlap or run back-to-back
+        if (count % 6 == 0) return "commercial"
+        if (count % 3 == 0) return "voleh"
+        return null
     }
 
     private fun bumpAdCounters() {
-        tracksSinceAny++
-        tracksSinceVoleh++
-        tracksSinceCommercial++
+        musicTracksCompleted++
     }
 
-    private fun resetAdCounters() {
-        tracksSinceAny = 0
-        tracksSinceVoleh = 0
-        tracksSinceCommercial = 0
+    private fun markAdPlayed() {
         lastAdAtMs = System.currentTimeMillis()
     }
 

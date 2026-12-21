@@ -15,6 +15,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlayerBar } from './components/PlayerBar';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SplashScreen } from './components/SplashScreen';
 import { TopHeader } from './components/TopHeader';
 import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import {
@@ -142,7 +143,13 @@ const RadioAppShell: React.FC = () => {
   });
 
   const [loading, setLoading] = useState(true);
+  const [minSplashDone, setMinSplashDone] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setMinSplashDone(true), 850);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [liveChannels, setLiveChannels] = useState<RadioChannel[]>([]);
   const [playlists, setPlaylists] = useState<RadioChannel[]>([]);
   const [featuredTracks, setFeaturedTracks] = useState<RadioTrack[]>([]);
@@ -191,7 +198,7 @@ const RadioAppShell: React.FC = () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [live, pls, feat, rec, popular, albs, artPage, gen, podPage, bookPage] =
+      const [live, pls, feat, rec, popular, albs, artPage, gen, podPage, bookPage, slots] =
         await Promise.all([
           fetchLiveChannels(),
           fetchPlaylists(false),
@@ -203,6 +210,7 @@ const RadioAppShell: React.FC = () => {
           fetchGenres(80),
           fetchPodcastsPage(1, 16),
           fetchAudiobooksPage(1, 16),
+          fetchCentralBannerSlots().catch(() => ({} as Record<BannerSlotId, CentralBannerSlot>)),
         ]);
       setLiveChannels(live);
       setPlaylists(pls);
@@ -217,16 +225,13 @@ const RadioAppShell: React.FC = () => {
       setPodcastsTotal(podPage.total || podPage.data.length);
       setAudiobooks(bookPage.data);
       setAudiobooksTotal(bookPage.total || bookPage.data.length);
+      setBannerSlots(slots);
 
       const defaultPolicyChannel =
         pls.find((p) => !p.hub)?.slug || pls[0]?.slug || live[0]?.slug || '';
       if (defaultPolicyChannel) {
         setDefaultPolicySlug(defaultPolicyChannel);
       }
-
-      fetchCentralBannerSlots()
-        .then((slots) => setBannerSlots(slots))
-        .catch(() => {});
     } catch (err) {
       setLoadError(
         err instanceof Error
@@ -466,8 +471,11 @@ const RadioAppShell: React.FC = () => {
   const currentDetail = detailStack[detailStack.length - 1] ?? null;
   const isFa = language === 'fa';
 
+  const showSplash = loading || !minSplashDone;
+
   return (
     <div className="min-h-screen bg-[#F7F8FA] dark:bg-[#0B0D11] text-[#22242B] dark:text-[#F3F4F6]">
+      <SplashScreen visible={showSplash} isFa={isFa} />
       <OfflineIndicator />
 
       {/* Desktop Sidebar Navigation (adapts to RTL/LTR) */}
@@ -555,10 +563,7 @@ const RadioAppShell: React.FC = () => {
           }`}
         >
           {loading ? (
-            <div className="py-28 flex flex-col items-center justify-center gap-3 text-sm font-medium text-[#9297A3] dark:text-zinc-400">
-              <img src="/radiosali-logo.png" alt="radiosali" className="w-20 h-20 object-contain animate-pulse" />
-              <span>{isFa ? 'در حال اتصال به radiosali...' : 'Connecting to radiosali...'}</span>
-            </div>
+            <div className="min-h-[60vh]" aria-hidden="true" />
           ) : loadError ? (
             <div className="rs-card my-12 max-w-md mx-auto rounded-3xl p-8 text-center space-y-4">
               <p className="text-base font-extrabold text-[#22242B] dark:text-zinc-100">

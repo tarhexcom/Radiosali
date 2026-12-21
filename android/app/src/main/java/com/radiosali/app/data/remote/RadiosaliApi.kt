@@ -97,7 +97,8 @@ interface RadiosaliApi {
     @GET("channels/{slug}/ad-break")
     suspend fun getAdBreak(
         @Path("slug") slug: String,
-        @Query("continue") continueBurst: Int? = null
+        @Query("continue") continueBurst: Int? = null,
+        @Query("kind") kind: String? = null
     ): AdBreakResponse
 
     @GET("home/featured")

@@ -594,9 +594,14 @@ export async function fetchAdPolicy(slug: string): Promise<CentralAdPolicy | nul
 
 export async function fetchAdBreak(
   slug: string,
-  continueBurst = false
+  continueBurst = false,
+  preferredKind?: 'voleh' | 'commercial'
 ): Promise<{ item: PlayableItem | null; ads: CentralAdPolicy | null; burstPending: number }> {
-  const suffix = continueBurst ? '?continue=1' : '';
+  const params = new URLSearchParams();
+  if (continueBurst) params.set('continue', '1');
+  if (preferredKind) params.set('kind', preferredKind);
+  const query = params.toString();
+  const suffix = query ? `?${query}` : '';
   const res = await apiGet<{
     item?: RawAdResponseItem | null;
     ads?: CentralAdPolicy;

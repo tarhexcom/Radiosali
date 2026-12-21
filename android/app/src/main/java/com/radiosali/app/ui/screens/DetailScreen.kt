@@ -168,79 +168,126 @@ fun DetailScreen(
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    ArtworkImage(
-                        url = coverUrl,
-                        contentDescription = title,
-                        modifier = Modifier
-                            .size(104.dp)
-                            .border(
-                                1.dp,
-                                palette.cardBorder,
-                                if (route is DetailRoute.Artist) CircleShape else RoundedCornerShape(20.dp)
-                            ),
-                        shape = if (route is DetailRoute.Artist) CircleShape else RoundedCornerShape(20.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            title,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        ArtworkImage(
+                            url = coverUrl,
+                            contentDescription = title,
+                            modifier = Modifier
+                                .size(96.dp)
+                                .border(
+                                    1.dp,
+                                    palette.cardBorder,
+                                    if (route is DetailRoute.Artist) CircleShape else RoundedCornerShape(20.dp)
+                                ),
+                            shape = if (route is DetailRoute.Artist) CircleShape else RoundedCornerShape(20.dp)
                         )
-                        if (!description.isNullOrBlank()) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
-                                description!!,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
+                                text = when (route) {
+                                    is DetailRoute.Playlist -> "پلی‌لیست radiosali"
+                                    is DetailRoute.Artist -> "هنرمند"
+                                    is DetailRoute.Album -> "آلبوم موسیقی"
+                                    is DetailRoute.Podcast -> "پادکست"
+                                    is DetailRoute.Audiobook -> "کتاب صوتی"
+                                    is DetailRoute.Genre -> "سبک موسیقی"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = RadiosaliColors.MintPrimary,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Text(
+                                title,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!description.isNullOrBlank()) {
+                                Text(
+                                    description!!,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        if (items.isNotEmpty()) {
-                            Spacer(Modifier.height(2.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
-                                        onPlayItem(items.first(), items)
-                                    },
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = RadiosaliColors.MintPrimary,
-                                        contentColor = Color.White
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("پخش همه", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                }
-                                FilledTonalButton(
-                                    onClick = {
-                                        if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
-                                        val shuffled = items.shuffled()
-                                        onPlayItem(shuffled.first(), shuffled)
-                                    },
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = palette.inputBg,
-                                        contentColor = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("تصادفی", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                }
+                    }
+
+                    if (items.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
+                                    onPlayItem(items.first(), items)
+                                },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RadiosaliColors.MintPrimary,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "پخش همه",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    if (route is DetailRoute.Playlist) onPlaylistPlayed(route.slug)
+                                    val shuffled = items.shuffled()
+                                    onPlayItem(shuffled.first(), shuffled)
+                                },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = palette.purpleSoftBg,
+                                    contentColor = palette.purpleText
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "پخش تصادفی",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

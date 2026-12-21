@@ -429,7 +429,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       const shuffled = [...heroTracks].sort(() => Math.random() - 0.5);
                       if (shuffled.length > 0) playItem(shuffled[0], shuffled);
                     }}
-                    className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-white/18 hover:bg-white/28 border border-white/25 px-4 py-2.5 text-xs font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
                     <span>{isFa ? 'پخش منتخب‌ها' : 'Shuffle Picks'}</span>
@@ -709,7 +709,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </h2>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={handlePlayPopularAll}
@@ -721,7 +721,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <button
                     type="button"
                     onClick={handleShufflePopular}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 hover:bg-[#E4DEFA] px-4 py-2 text-xs font-bold text-[#8171D9] dark:text-[#B5A9F4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-[#F0EDFC] dark:bg-[#8171D9]/20 border border-[#8171D9]/15 dark:border-[#8171D9]/30 hover:bg-[#E4DEFA] dark:hover:bg-[#8171D9]/30 px-4 py-2 text-xs font-bold text-[#8171D9] dark:text-[#B5A9F4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
                     <span>{isFa ? 'تصادفی' : 'Shuffle'}</span>

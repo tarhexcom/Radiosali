@@ -104,9 +104,82 @@ input[type="range"].studio-slider:hover::-webkit-slider-thumb {
   animation: eqPulse 0.9s ease-in-out infinite;
 }
 
+/* Fullscreen animated splash screen effects */
+@keyframes rsSplashFloat {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-7px) scale(1.045);
+  }
+}
+
+@keyframes rsSplashRipple {
+  0% {
+    transform: scale(0.76);
+    opacity: 0.62;
+  }
+  100% {
+    transform: scale(1.92);
+    opacity: 0;
+  }
+}
+
+@keyframes rsSplashGlow {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 0.72;
+  }
+}
+
+@keyframes rsSplashBar {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.rs-splash-logo {
+  animation: rsSplashFloat 2.8s ease-in-out infinite;
+}
+
+.rs-splash-ripple {
+  animation: rsSplashRipple 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.rs-splash-ripple-delay {
+  animation: rsSplashRipple 2.6s cubic-bezier(0.16, 1, 0.3, 1) 1.3s infinite;
+}
+
+.rs-splash-glow {
+  animation: rsSplashGlow 3.2s ease-in-out infinite;
+}
+
+.rs-splash-bar {
+  animation: rsSplashBar 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .eq-bar {
     animation: none;
     transform: scaleY(0.65);
   }
+  .rs-splash-logo,
+  .rs-splash-ripple,
+  .rs-splash-ripple-delay,
+  .rs-splash-glow,
+  .rs-splash-bar {
+    animation: none;
+  }
+  .rs-splash-bar {
+    transform: translateX(0);
+    width: 100%;
+  }
 }
+
