@@ -119,6 +119,8 @@ jobs:
 
       - name: Build native Debug and signed Release APKs
         working-directory: android
+        env:
+          CAFE_BAZAAR_RSA_PUBLIC_KEY: ${{ secrets.CAFE_BAZAAR_RSA_PUBLIC_KEY }}
         run: |
           gradle --no-daemon --stacktrace assembleDebug assembleRelease
 

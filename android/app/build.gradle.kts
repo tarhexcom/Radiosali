@@ -24,6 +24,16 @@ android {
 
         buildConfigField("String", "CENTRAL_BANNERS_URL", "\"\"")
         buildConfigField("String", "API_BASE_URL", "\"https://radio.salehbazar.com/public/api/v1/\"")
+
+        val bazaarRsaKey = providers.gradleProperty("CAFE_BAZAAR_RSA_PUBLIC_KEY")
+            .orElse(providers.environmentVariable("CAFE_BAZAAR_RSA_PUBLIC_KEY"))
+            .getOrElse("")
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "BAZAAR_RSA_PUBLIC_KEY", "\"$bazaarRsaKey\"")
+        buildConfigField("String", "BAZAAR_SKU_MONTHLY", "\"radiosali_adfree_monthly\"")
+        buildConfigField("String", "BAZAAR_SKU_YEARLY", "\"radiosali_adfree_yearly\"")
     }
 
     signingConfigs {
@@ -121,6 +131,8 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)
+
+    implementation(libs.cafebazaar.poolakey)
 
     testImplementation(libs.junit)
 }

@@ -16,10 +16,14 @@ class UserPreferences(private val context: Context) {
     private val KEY_BANNER_ENDPOINT = stringPreferencesKey("central_banner_endpoint")
     private val KEY_RECENT_PLAYLISTS = stringPreferencesKey("recent_playlist_slugs")
     private val KEY_PINNED_INTL = stringPreferencesKey("pinned_intl_ids")
+    private val KEY_AD_FREE_ACTIVE = booleanPreferencesKey("bazaar_ad_free_active")
+    private val KEY_AD_FREE_SKU = stringPreferencesKey("bazaar_ad_free_sku")
 
     val isDarkTheme: Flow<Boolean> = context.dataStore.data.map { it[KEY_DARK_THEME] ?: false }
     val language: Flow<String> = context.dataStore.data.map { it[KEY_LANGUAGE] ?: "fa" }
     val bannerEndpoint: Flow<String> = context.dataStore.data.map { it[KEY_BANNER_ENDPOINT] ?: "" }
+    val adFreeActive: Flow<Boolean> = context.dataStore.data.map { it[KEY_AD_FREE_ACTIVE] ?: false }
+    val adFreeSku: Flow<String?> = context.dataStore.data.map { it[KEY_AD_FREE_SKU]?.takeIf { s -> s.isNotBlank() } }
     val recentPlaylistSlugs: Flow<List<String>> = context.dataStore.data.map { prefs ->
         prefs[KEY_RECENT_PLAYLISTS]
             ?.split(",")
@@ -90,6 +94,17 @@ class UserPreferences(private val context: Context) {
                 ?: emptyList()
             val merged = (current + cleanIncoming).distinct()
             prefs[KEY_PINNED_INTL] = merged.joinToString(",")
+        }
+    }
+
+    suspend fun setAdFreeSubscription(active: Boolean, sku: String?) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_AD_FREE_ACTIVE] = active
+            if (active && !sku.isNullOrBlank()) {
+                prefs[KEY_AD_FREE_SKU] = sku.trim()
+            } else {
+                prefs.remove(KEY_AD_FREE_SKU)
+            }
         }
     }
 }

@@ -6,7 +6,9 @@ import androidx.annotation.Keep
 import androidx.compose.ui.graphics.Color
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
-import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import java.io.StringReader
 import com.radiosali.app.domain.model.PlayableItem
 import com.radiosali.app.domain.model.PlayableKind
 import kotlinx.coroutines.Dispatchers
@@ -264,41 +266,127 @@ object InternationalRadioCatalog {
         )
     }
 
-    /**
-     * Pure-JVM parser immune to R8 generic TypeToken erasure.
-     * Skips malformed individual entries and deduplicates by station ID.
-     */
-    fun parseStationsJson(json: String, gson: Gson = Gson()): InternationalRadioLoadResult {
-        val trimmed = json.trim()
-        if (trimmed.isEmpty()) {
-            throw JsonParseException("International radio asset JSON is empty")
+    private fun readNullableString(reader: JsonReader): String? {
+        return when (reader.peek()) {
+            JsonToken.NULL -> {
+                reader.nextNull()
+                null
+            }
+            JsonToken.STRING -> reader.nextString()
+            else -> {
+                reader.skipValue()
+                null
+            }
         }
-        val root = JsonParser.parseString(trimmed)
-        if (!root.isJsonArray) {
+    }
+
+    private fun readSafeInt(reader: JsonReader, defaultValue: Int): Int {
+        return when (reader.peek()) {
+            JsonToken.NULL -> {
+                reader.nextNull()
+                defaultValue
+            }
+            JsonToken.NUMBER -> try {
+                reader.nextInt()
+            } catch (_: Exception) {
+                reader.skipValue()
+                defaultValue
+            }
+            JsonToken.STRING -> try {
+                reader.nextString().trim().toIntOrNull() ?: defaultValue
+            } catch (_: Exception) {
+                defaultValue
+            }
+            else -> {
+                reader.skipValue()
+                defaultValue
+            }
+        }
+    }
+
+    /**
+     * Streaming parser immune to R8 generic TypeToken erasure and low on peak memory
+     * for large catalogs (20,000+ stations). Skips malformed entries and deduplicates by ID.
+     */
+    fun parseStationsFromReader(reader: JsonReader): InternationalRadioLoadResult {
+        val next = try {
+            reader.peek()
+        } catch (e: Exception) {
+            throw JsonParseException("International radio asset JSON is empty or malformed", e)
+        }
+        if (next != JsonToken.BEGIN_ARRAY) {
             throw JsonParseException("Expected JSON array in international_radios.json")
         }
-        val arr = root.asJsonArray
-        val stations = ArrayList<InternationalRadioStation>(arr.size())
-        val seenIds = HashSet<String>(arr.size())
+        val stations = ArrayList<InternationalRadioStation>(1024)
+        val seenIds = HashSet<String>(1024)
         var skipped = 0
 
-        for (i in 0 until arr.size()) {
-            val elem = arr.get(i)
-            if (elem == null || !elem.isJsonObject) {
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
                 skipped++
                 continue
             }
-            val parsed = try {
-                gson.fromJson(elem, InternationalRadioStation::class.java)
+            var id = ""
+            var n = ""
+            var u = ""
+            var a: String? = null
+            var c = "XX"
+            var cn = ""
+            var l = "other"
+            var g = "pop"
+            var b = 128
+            var k = "MP3"
+            var v = 0
+            var f: String? = null
+            var malformed = false
+
+            try {
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "id" -> id = readNullableString(reader).orEmpty()
+                        "n" -> n = readNullableString(reader).orEmpty()
+                        "u" -> u = readNullableString(reader).orEmpty()
+                        "a" -> a = readNullableString(reader)
+                        "c" -> c = readNullableString(reader).orEmpty()
+                        "cn" -> cn = readNullableString(reader).orEmpty()
+                        "l" -> l = readNullableString(reader).orEmpty()
+                        "g" -> g = readNullableString(reader).orEmpty()
+                        "b" -> b = readSafeInt(reader, 128)
+                        "k" -> k = readNullableString(reader).orEmpty()
+                        "v" -> v = readSafeInt(reader, 0)
+                        "f" -> f = readNullableString(reader)
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
             } catch (_: Exception) {
+                malformed = true
+            }
+
+            if (malformed) {
                 skipped++
                 continue
             }
-            if (parsed == null) {
-                skipped++
-                continue
-            }
-            val clean = sanitizeStation(parsed)
+
+            val clean = sanitizeStation(
+                InternationalRadioStation(
+                    id = id,
+                    n = n,
+                    u = u,
+                    a = a,
+                    c = c,
+                    cn = cn,
+                    l = l,
+                    g = g,
+                    b = b,
+                    k = k,
+                    v = v,
+                    f = f
+                )
+            )
             if (clean.id.isBlank() || clean.n.isBlank() || clean.u.isBlank()) {
                 skipped++
                 continue
@@ -309,8 +397,24 @@ object InternationalRadioCatalog {
             }
             stations.add(clean)
         }
+        reader.endArray()
 
         return InternationalRadioLoadResult(stations = stations, skippedCount = skipped)
+    }
+
+    /**
+     * Pure-JVM parser immune to R8 generic TypeToken erasure.
+     * Skips malformed individual entries and deduplicates by station ID.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun parseStationsJson(json: String, gson: Gson = Gson()): InternationalRadioLoadResult {
+        val trimmed = json.trim()
+        if (trimmed.isEmpty()) {
+            throw JsonParseException("International radio asset JSON is empty")
+        }
+        return JsonReader(StringReader(trimmed)).use { reader ->
+            parseStationsFromReader(reader)
+        }
     }
 
     suspend fun loadFromAssetsResult(context: Context): InternationalRadioLoadResult {
@@ -318,10 +422,13 @@ object InternationalRadioCatalog {
         return withContext(Dispatchers.IO) {
             cached?.let { return@withContext InternationalRadioLoadResult(stations = it) }
             try {
-                val json = context.assets.open("international_radios.json")
+                val result = context.assets.open("international_radios.json")
                     .bufferedReader(Charsets.UTF_8)
-                    .use { it.readText() }
-                val result = parseStationsJson(json)
+                    .use { buffered ->
+                        JsonReader(buffered).use { reader ->
+                            parseStationsFromReader(reader)
+                        }
+                    }
                 if (result.skippedCount > 0) {
                     Log.w(
                         "RadiosaliLive",

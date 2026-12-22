@@ -55,6 +55,12 @@
 -keep class com.radiosali.app.data.local.ResumeEntry { *; }
 -keep class com.radiosali.app.domain.util.RadiosaliLibraryBackup { *; }
 
+# Cafe Bazaar Poolakey in-app billing & AIDL service interfaces
+-keep class ir.cafebazaar.poolakey.** { *; }
+-dontwarn ir.cafebazaar.poolakey.**
+-keep class com.farsitel.bazaar.** { *; }
+-dontwarn com.farsitel.bazaar.**
+
 # Ignore benign warnings from transitive dependencies
 -dontwarn okhttp3.**
 -dontwarn okio.**

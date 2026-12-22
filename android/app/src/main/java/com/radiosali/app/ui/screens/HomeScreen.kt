@@ -732,14 +732,16 @@ fun HomeScreen(
             }
         }
 
-        // 5. Central Banner Slots (Pair 1 & Pair 2)
-        val pair1 = catalog.bannerSlots["home_pair_1"]
-        val pair2 = catalog.bannerSlots["home_pair_2"]
-        if (pair1?.enabled == true || pair2?.enabled == true) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    BannerSlotCard(pair1, onNavigateTab)
-                    BannerSlotCard(pair2, onNavigateTab)
+        // 5. Central Banner Slots (Pair 1 & Pair 2) — hidden for ad-free subscribers
+        if (!playerState.isAdFree) {
+            val pair1 = catalog.bannerSlots["home_pair_1"]
+            val pair2 = catalog.bannerSlots["home_pair_2"]
+            if (pair1?.enabled == true || pair2?.enabled == true) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        BannerSlotCard(pair1, onNavigateTab)
+                        BannerSlotCard(pair2, onNavigateTab)
+                    }
                 }
             }
         }
@@ -932,9 +934,11 @@ fun HomeScreen(
             }
         }
 
-        val sidebarBanner = catalog.bannerSlots["home_sidebar"]
-        if (sidebarBanner?.enabled == true) {
-            item { BannerSlotCard(sidebarBanner, onNavigateTab) }
+        if (!playerState.isAdFree) {
+            val sidebarBanner = catalog.bannerSlots["home_sidebar"]
+            if (sidebarBanner?.enabled == true) {
+                item { BannerSlotCard(sidebarBanner, onNavigateTab) }
+            }
         }
 
         // 8. Live Radio Channels Strip
@@ -1020,10 +1024,12 @@ fun HomeScreen(
             }
         }
 
-        // 10. Wide Central Banner Slot
-        val midWide = catalog.bannerSlots["home_mid_wide"]
-        if (midWide?.enabled == true) {
-            item { BannerSlotCard(midWide, onNavigateTab, isWide = true) }
+        // 10. Wide Central Banner Slot — hidden for ad-free subscribers
+        if (!playerState.isAdFree) {
+            val midWide = catalog.bannerSlots["home_mid_wide"]
+            if (midWide?.enabled == true) {
+                item { BannerSlotCard(midWide, onNavigateTab, isWide = true) }
+            }
         }
 
         // 12. Podcasts & Audiobooks (2-Column RsCard grid)

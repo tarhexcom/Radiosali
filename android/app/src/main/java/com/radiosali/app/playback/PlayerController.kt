@@ -48,7 +48,8 @@ data class PlayerUiState(
     val errorMessage: String? = null,
     val streamNotice: String? = null,
     val deadStreamIds: Set<String> = emptySet(),
-    val isNowPlayingOpen: Boolean = false
+    val isNowPlayingOpen: Boolean = false,
+    val isAdFree: Boolean = false
 ) {
     val isAdLocked: Boolean get() = currentItem?.kind == PlayableKind.AD
 }
@@ -58,7 +59,8 @@ class PlayerController(
     private val dao: LibraryDao,
     private val downloadManager: DownloadManager,
     private val resumeStore: ResumeProgressStore = ResumeProgressStore(context),
-    private val lastSessionStore: LastSessionStore = LastSessionStore(context)
+    private val lastSessionStore: LastSessionStore = LastSessionStore(context),
+    private val isAdFreeProvider: () -> Boolean = { false }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val gson = Gson()
@@ -117,6 +119,16 @@ class PlayerController(
             )
         }
         connectService()
+    }
+
+    fun setAdFree(adFree: Boolean) {
+        if (_state.value.isAdFree != adFree) {
+            _state.value = _state.value.copy(isAdFree = adFree)
+        }
+        if (adFree) {
+            liveBreakJob?.cancel()
+            liveBreakJob = null
+        }
     }
 
     private fun persistSessionSnapshot() {
@@ -649,7 +661,7 @@ class PlayerController(
             }
         } else if (item.kind == PlayableKind.LIVE && !item.channelSlug.isNullOrBlank()) {
             val mins = adPolicy?.liveBreakMinutes ?: 0
-            if (adPolicy?.enabled == true && adPolicy?.adsDisabled != true && mins > 0) {
+            if (!isAdFreeProvider() && !_state.value.isAdFree && adPolicy?.enabled == true && adPolicy?.adsDisabled != true && mins > 0) {
                 val slug = item.channelSlug
                 liveBreakJob = scope.launch {
                     delay(mins * 60_000L)
@@ -697,6 +709,11 @@ class PlayerController(
         alwaysLiveVoleh: Boolean = false,
         fallback: () -> Unit
     ) {
+        // Paid ad-free subscribers never hear pre-roll, mid-roll, or live radio ads
+        if (isAdFreeProvider() || _state.value.isAdFree) {
+            fallback()
+            return
+        }
         // Never overlap two ads or trigger concurrent ad-break requests
         if (_state.value.isAdLocked || adBreakInFlight) {
             fallback()

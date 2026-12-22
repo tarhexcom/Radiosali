@@ -6,6 +6,7 @@ import {
   HardDrive,
   Moon,
   Radio,
+  ShieldCheck,
   Sliders,
   Sun,
   Trash2,
@@ -382,6 +383,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Ad-Free Subscription Notice (Cafe Bazaar Android) */}
+      <section className="rounded-3xl rs-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <span className="w-10 h-10 rounded-2xl bg-[#F0EDFC] dark:bg-[#8171D9]/20 text-[#8171D9] flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5" />
+          </span>
+          <div>
+            <h2 className="text-sm font-extrabold text-[#22242B] dark:text-zinc-100">
+              {isFa ? 'اشتراک بدون آگهی (کافه بازار)' : 'Ad-Free Subscription (Cafe Bazaar)'}
+            </h2>
+            <p className="text-xs text-[#9297A3] mt-0.5 leading-relaxed">
+              {isFa
+                ? 'خرید و تأیید اشتراک بدون تبلیغات از طریق پرداخت درون‌برنامه‌ای کافه بازار در نسخه اندروید رادیوسالی انجام می‌شود. پس از فعال‌سازی، تمامی آگهی‌های صوتی و بنرهای تبلیغاتی حذف خواهند شد.'
+                : 'Ad-free subscriptions are purchased and verified via Cafe Bazaar inside the Radiosali Android app to remove all audio ads and banner slots.'}
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* About Radiosali */}
       <section className="rounded-3xl rs-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

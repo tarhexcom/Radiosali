@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.radiosali.app.R
+import com.radiosali.app.billing.BillingUiState
 import com.radiosali.app.domain.model.*
 import com.radiosali.app.domain.util.BackupImportSummary
 import com.radiosali.app.domain.util.LyricsParser
@@ -980,7 +981,10 @@ fun ProfileScreen(
     onSaveBannerEndpoint: (String) -> Unit,
     onClearDownloads: () -> Unit,
     onExportBackupJson: () -> String = { "" },
-    onImportBackupJson: suspend (String) -> BackupImportSummary = { BackupImportSummary(0, 0, 0) }
+    onImportBackupJson: suspend (String) -> BackupImportSummary = { BackupImportSummary(0, 0, 0) },
+    billingState: BillingUiState = BillingUiState(),
+    onPurchaseSubscription: (String) -> Unit = {},
+    onRefreshSubscription: () -> Unit = {}
 ) {
     val palette = MaterialTheme.radiosali
     val context = LocalContext.current
@@ -1106,6 +1110,200 @@ fun ProfileScreen(
                             },
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1.5. Ad-Free Subscription Card (Cafe Bazaar Poolakey)
+        item {
+            RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (billingState.isAdFree) palette.mintSoftBg else palette.purpleSoftBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    if (billingState.isAdFree) Icons.Rounded.Verified else Icons.Rounded.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = if (billingState.isAdFree) palette.mintText else palette.purpleText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = if (isFa) "اشتراک بدون آگهی رادیوسالی" else "Ad-Free Subscription",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = when {
+                                        billingState.isAdFree -> if (isFa) "فعال — پخش رادیو و موسیقی بدون تبلیغات صوتی و بنری" else "Active — ad-free radio & banner-free browsing"
+                                        isFa -> "پرداخت امن از طریق کافه بازار · قیمت‌ها مستقیماً از پنل بازار خوانده می‌شوند"
+                                        else -> "Secured via Cafe Bazaar · dynamic pricing from Bazaar panel"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (billingState.isAdFree) {
+                            Surface(
+                                shape = CircleShape,
+                                color = palette.mintSoftBg
+                            ) {
+                                Text(
+                                    text = if (isFa) "فعال" else "Active",
+                                    color = palette.mintText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (!billingState.isAdFree) {
+                        if (!billingState.configured) {
+                            Text(
+                                text = if (isFa) {
+                                    "پرداخت درون‌برنامه‌ای کافه بازار آماده است؛ برای فعال‌سازی خرید، کلید عمومی RSA برنامه را از پیشخان کافه بازار در تنظیمات بیلد (CAFE_BAZAAR_RSA_PUBLIC_KEY) قرار دهید."
+                                } else {
+                                    "Cafe Bazaar billing is integrated. Add your app's RSA public key (CAFE_BAZAAR_RSA_PUBLIC_KEY) in build secrets to enable checkout."
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (billingState.plans.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                billingState.plans.forEach { plan ->
+                                    val isBuyingThis = billingState.purchasingSku == plan.sku
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = palette.inputBg,
+                                        border = BorderStroke(1.dp, palette.cardBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${plan.title} (${if (isFa) plan.periodLabelFa else plan.periodLabelEn})",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = plan.price,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.mintText
+                                                )
+                                            }
+                                            Button(
+                                                onClick = { onPurchaseSubscription(plan.sku) },
+                                                enabled = billingState.purchasingSku == null,
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = RadiosaliColors.MintPrimary,
+                                                    contentColor = Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isBuyingThis) {
+                                                        if (isFa) "در حال اتصال..." else "Opening..."
+                                                    } else {
+                                                        if (isFa) "خرید اشتراک" else "Subscribe"
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (billingState.loading) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = RadiosaliColors.MintPrimary
+                                )
+                                Text(
+                                    text = if (isFa) "در حال دریافت تعرفه‌ها از کافه بازار..." else "Loading plans from Cafe Bazaar...",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = if (isFa) {
+                                    "تعرفه اشتراک پس از تعریف شناسه‌های radiosali_adfree_monthly یا radiosali_adfree_yearly در پیشخان کافه بازار اینجا نمایش داده می‌شود."
+                                } else {
+                                    "Define radiosali_adfree_monthly or radiosali_adfree_yearly in your Cafe Bazaar panel to show live pricing here."
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onRefreshSubscription,
+                        enabled = billingState.configured && !billingState.loading && billingState.purchasingSku == null,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, palette.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isFa) "بررسی و بازیابی اشتراک" else "Restore Subscription",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    billingState.statusMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (billingState.isError) MaterialTheme.colorScheme.error else palette.mintText
                         )
                     }
                 }

@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val app = application as RadiosaliApplication
+        app.billingManager.start()
         setContent {
             val viewModel: MainViewModel = viewModel(
                 factory = MainViewModel.Factory(app)
@@ -74,7 +75,9 @@ class MainActivity : ComponentActivity() {
                     RadiosaliApp(
                         viewModel = viewModel,
                         playerController = app.playerController,
-                        downloadManager = app.downloadManager
+                        downloadManager = app.downloadManager,
+                        billingManager = app.billingManager,
+                        activityResultRegistry = activityResultRegistry
                     )
                 }
             }
@@ -87,5 +90,17 @@ class MainActivity : ComponentActivity() {
         ShareAndDeepLinks.parseDeepLink(intent.data)?.let {
             pendingDeepLink.value = it
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as RadiosaliApplication).billingManager.refreshSubscriptionOnResume()
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            (application as RadiosaliApplication).billingManager.release()
+        }
+        super.onDestroy()
     }
 }

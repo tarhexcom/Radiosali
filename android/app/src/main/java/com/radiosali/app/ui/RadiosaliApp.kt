@@ -39,6 +39,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.radiosali.app.R
 import com.radiosali.app.domain.model.AppTab
 import com.radiosali.app.domain.model.DetailRoute
+import androidx.activity.result.ActivityResultRegistry
+import com.radiosali.app.billing.BazaarBillingManager
 import com.radiosali.app.playback.DownloadManager
 import com.radiosali.app.playback.PlayerController
 import com.radiosali.app.ui.components.FloatingBottomNav
@@ -53,7 +55,9 @@ import com.radiosali.app.ui.viewmodel.MainViewModel
 fun RadiosaliApp(
     viewModel: MainViewModel,
     playerController: PlayerController,
-    downloadManager: DownloadManager
+    downloadManager: DownloadManager,
+    billingManager: BazaarBillingManager,
+    activityResultRegistry: ActivityResultRegistry
 ) {
     val catalog by viewModel.catalog.collectAsStateWithLifecycle()
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
@@ -79,6 +83,11 @@ fun RadiosaliApp(
 
     val playerState by playerController.state.collectAsStateWithLifecycle()
     val resumeEntries by playerController.resumeEntries.collectAsStateWithLifecycle()
+    val billingState by billingManager.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(billingState.isAdFree) {
+        playerController.setAdFree(billingState.isAdFree)
+    }
 
     val likedIds = remember(likedItems) { likedItems.map { it.uid }.toSet() }
     val downloadedIds = remember(downloads) { downloads.filter { it.status == "completed" }.map { it.uid }.toSet() }
@@ -298,7 +307,14 @@ fun RadiosaliApp(
                             onSaveBannerEndpoint = viewModel::refreshBannerSlots,
                             onClearDownloads = downloadManager::clearAll,
                             onExportBackupJson = viewModel::exportLibraryBackupJson,
-                            onImportBackupJson = viewModel::importLibraryBackupJson
+                            onImportBackupJson = viewModel::importLibraryBackupJson,
+                            billingState = billingState,
+                            onPurchaseSubscription = { sku ->
+                                billingManager.startSubscriptionPurchase(activityResultRegistry, sku)
+                            },
+                            onRefreshSubscription = {
+                                billingManager.refreshAll(showFeedback = true)
+                            }
                         )
                     }
                 }
