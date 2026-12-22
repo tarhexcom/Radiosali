@@ -1,6 +1,7 @@
 package com.radiosali.app.billing
 
 import android.content.Context
+import android.util.Log
 import androidx.activity.result.ActivityResultRegistry
 import com.radiosali.app.BuildConfig
 import com.radiosali.app.data.local.UserPreferences
@@ -12,6 +13,7 @@ import ir.cafebazaar.poolakey.config.SecurityCheck
 import ir.cafebazaar.poolakey.entity.PurchaseInfo
 import ir.cafebazaar.poolakey.entity.PurchaseState
 import ir.cafebazaar.poolakey.request.PurchaseRequest
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -91,7 +93,10 @@ class BazaarBillingManager(
     private val yearlySku: String = BuildConfig.BAZAAR_SKU_YEARLY
 ) {
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scopeErrorHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w("RadiosaliBilling", "op=billing_scope ex=${throwable.javaClass.name} msg=${throwable.message.orEmpty()}")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + scopeErrorHandler)
     private val supportedSkus = SubscriptionPolicy.allowedSkus(monthlySku, yearlySku)
     private val isConfigured = SubscriptionPolicy.isRsaKeyConfigured(rsaPublicKey)
 
@@ -106,7 +111,7 @@ class BazaarBillingManager(
     init {
         scope.launch {
             if (!isConfigured) {
-                preferences.setAdFreeSubscription(active = false, sku = null)
+                runCatching { preferences.setAdFreeSubscription(active = false, sku = null) }
                 _state.value = BillingUiState(
                     configured = false,
                     isAdFree = false,
@@ -115,8 +120,8 @@ class BazaarBillingManager(
                 )
                 return@launch
             }
-            val cachedActive = preferences.adFreeActive.first()
-            val cachedSku = preferences.adFreeSku.first()
+            val cachedActive = runCatching { preferences.adFreeActive.first() }.getOrDefault(false)
+            val cachedSku = runCatching { preferences.adFreeSku.first() }.getOrNull()
             if (cachedActive && (cachedSku == null || cachedSku in supportedSkus)) {
                 _state.value = _state.value.copy(
                     isAdFree = true,
@@ -128,22 +133,32 @@ class BazaarBillingManager(
 
     fun start() {
         if (!isConfigured) return
-        if (started && connection?.getState() == ConnectionState.Connected) {
-            refreshAll(showFeedback = false)
-            return
+        try {
+            if (started && connection?.getState() == ConnectionState.Connected) {
+                refreshAll(showFeedback = false)
+                return
+            }
+            started = true
+            connectAndRefresh(showFeedback = false)
+        } catch (t: Throwable) {
+            Log.w("RadiosaliBilling", "op=billing_start ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+            _state.value = _state.value.copy(connected = false, loading = false)
         }
-        started = true
-        connectAndRefresh(showFeedback = false)
     }
 
     fun refreshSubscriptionOnResume() {
         if (!isConfigured) return
-        val now = System.currentTimeMillis()
-        if (now - lastLiveCheckMs < 45_000L) return
-        if (connection?.getState() == ConnectionState.Connected) {
-            queryActiveSubscriptions(showFeedback = false)
-        } else {
-            connectAndRefresh(showFeedback = false)
+        try {
+            val now = System.currentTimeMillis()
+            if (now - lastLiveCheckMs < 45_000L) return
+            if (connection?.getState() == ConnectionState.Connected) {
+                queryActiveSubscriptions(showFeedback = false)
+            } else {
+                connectAndRefresh(showFeedback = false)
+            }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliBilling", "op=billing_resume ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+            _state.value = _state.value.copy(connected = false, loading = false)
         }
     }
 
@@ -157,11 +172,21 @@ class BazaarBillingManager(
             )
             return
         }
-        if (connection?.getState() == ConnectionState.Connected) {
-            querySkuDetails()
-            queryActiveSubscriptions(showFeedback = showFeedback)
-        } else {
-            connectAndRefresh(showFeedback = showFeedback)
+        try {
+            if (connection?.getState() == ConnectionState.Connected) {
+                querySkuDetails()
+                queryActiveSubscriptions(showFeedback = showFeedback)
+            } else {
+                connectAndRefresh(showFeedback = showFeedback)
+            }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliBilling", "op=billing_refresh ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+            _state.value = _state.value.copy(
+                connected = false,
+                loading = false,
+                statusMessage = if (showFeedback) friendlyBazaarError(t, "ارتباط با کافه بازار برقرار نشد.") else _state.value.statusMessage,
+                isError = showFeedback
+            )
         }
     }
 
@@ -205,37 +230,46 @@ class BazaarBillingManager(
                     statusMessage = null,
                     isError = false
                 )
-                activePayment.subscribeProduct(
-                    registry = registry,
-                    request = request
-                ) {
-                    purchaseFlowBegan {
-                        // Bazaar checkout sheet opened
+                try {
+                    activePayment.subscribeProduct(
+                        registry = registry,
+                        request = request
+                    ) {
+                        purchaseFlowBegan {
+                            // Bazaar checkout sheet opened
+                        }
+                        failedToBeginFlow { err ->
+                            _state.value = _state.value.copy(
+                                purchasingSku = null,
+                                statusMessage = friendlyBazaarError(err, "باز کردن صفحه پرداخت کافه بازار ممکن نشد."),
+                                isError = true
+                            )
+                        }
+                        purchaseSucceed { purchaseInfo ->
+                            handleVerifiedPurchase(purchaseInfo)
+                        }
+                        purchaseCanceled {
+                            _state.value = _state.value.copy(
+                                purchasingSku = null,
+                                statusMessage = "خرید اشتراک لغو شد.",
+                                isError = false
+                            )
+                        }
+                        purchaseFailed { err ->
+                            _state.value = _state.value.copy(
+                                purchasingSku = null,
+                                statusMessage = friendlyBazaarError(err, "پرداخت اشتراک با خطا مواجه شد."),
+                                isError = true
+                            )
+                        }
                     }
-                    failedToBeginFlow { err ->
-                        _state.value = _state.value.copy(
-                            purchasingSku = null,
-                            statusMessage = friendlyBazaarError(err, "باز کردن صفحه پرداخت کافه بازار ممکن نشد."),
-                            isError = true
-                        )
-                    }
-                    purchaseSucceed { purchaseInfo ->
-                        handleVerifiedPurchase(purchaseInfo)
-                    }
-                    purchaseCanceled {
-                        _state.value = _state.value.copy(
-                            purchasingSku = null,
-                            statusMessage = "خرید اشتراک لغو شد.",
-                            isError = false
-                        )
-                    }
-                    purchaseFailed { err ->
-                        _state.value = _state.value.copy(
-                            purchasingSku = null,
-                            statusMessage = friendlyBazaarError(err, "پرداخت اشتراک با خطا مواجه شد."),
-                            isError = true
-                        )
-                    }
+                } catch (t: Throwable) {
+                    Log.w("RadiosaliBilling", "op=billing_subscribe ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+                    _state.value = _state.value.copy(
+                        purchasingSku = null,
+                        statusMessage = friendlyBazaarError(t, "باز کردن صفحه پرداخت کافه بازار ممکن نشد."),
+                        isError = true
+                    )
                 }
             }
         }
@@ -258,7 +292,7 @@ class BazaarBillingManager(
     }
 
     fun release() {
-        connection?.disconnect()
+        runCatching { connection?.disconnect() }
         connection = null
         started = false
     }
@@ -300,85 +334,105 @@ class BazaarBillingManager(
             onFailure(IllegalStateException("Cafe Bazaar RSA public key is not configured"))
             return
         }
-        connection?.disconnect()
-        val instance = ensurePayment()
-        connection = instance.connect {
-            connectionSucceed {
-                _state.value = _state.value.copy(connected = true)
-                onConnected()
+        runCatching { connection?.disconnect() }
+        try {
+            val instance = ensurePayment()
+            connection = instance.connect {
+                connectionSucceed {
+                    _state.value = _state.value.copy(connected = true)
+                    onConnected()
+                }
+                connectionFailed { throwable ->
+                    _state.value = _state.value.copy(connected = false, loading = false)
+                    onFailure(throwable)
+                }
+                disconnected {
+                    _state.value = _state.value.copy(connected = false)
+                }
             }
-            connectionFailed { throwable ->
-                _state.value = _state.value.copy(connected = false, loading = false)
-                onFailure(throwable)
-            }
-            disconnected {
-                _state.value = _state.value.copy(connected = false)
-            }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliBilling", "op=billing_connect ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+            _state.value = _state.value.copy(connected = false, loading = false)
+            onFailure(t)
         }
     }
 
     private fun querySkuDetails() {
         val activePayment = payment ?: return
-        activePayment.getSubscriptionSkuDetails(skuIds = supportedSkus.toList()) {
-            getSkuDetailsSucceed { details ->
-                val plans = details
-                    .filter { it.sku in supportedSkus }
-                    .sortedBy { if (it.sku == monthlySku) 0 else 1 }
-                    .map { item ->
-                        val (labelFa, labelEn) = SubscriptionPolicy.periodLabelForSku(item.sku, yearlySku)
-                        SubscriptionPlan(
-                            sku = item.sku,
-                            title = item.title.ifBlank {
-                                if (item.sku == yearlySku) "اشتراک سالانه بدون آگهی" else "اشتراک ماهانه بدون آگهی"
-                            },
-                            description = item.description.ifBlank {
-                                "پخش رادیو زنده و موسیقی بدون آگهی صوتی و بنر تبلیغاتی"
-                            },
-                            price = item.price,
-                            periodLabelFa = labelFa,
-                            periodLabelEn = labelEn
-                        )
-                    }
-                _state.value = _state.value.copy(plans = plans, loading = false)
+        try {
+            activePayment.getSubscriptionSkuDetails(skuIds = supportedSkus.toList()) {
+                getSkuDetailsSucceed { details ->
+                    val plans = details
+                        .filter { it.sku in supportedSkus }
+                        .sortedBy { if (it.sku == monthlySku) 0 else 1 }
+                        .map { item ->
+                            val (labelFa, labelEn) = SubscriptionPolicy.periodLabelForSku(item.sku, yearlySku)
+                            SubscriptionPlan(
+                                sku = item.sku,
+                                title = item.title.ifBlank {
+                                    if (item.sku == yearlySku) "اشتراک سالانه بدون آگهی" else "اشتراک ماهانه بدون آگهی"
+                                },
+                                description = item.description.ifBlank {
+                                    "پخش رادیو زنده و موسیقی بدون آگهی صوتی و بنر تبلیغاتی"
+                                },
+                                price = item.price,
+                                periodLabelFa = labelFa,
+                                periodLabelEn = labelEn
+                            )
+                        }
+                    _state.value = _state.value.copy(plans = plans, loading = false)
+                }
+                getSkuDetailsFailed {
+                    _state.value = _state.value.copy(loading = false)
+                }
             }
-            getSkuDetailsFailed {
-                _state.value = _state.value.copy(loading = false)
-            }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliBilling", "op=billing_sku_query ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+            _state.value = _state.value.copy(loading = false)
         }
     }
 
     private fun queryActiveSubscriptions(showFeedback: Boolean) {
         val activePayment = payment ?: return
-        activePayment.getSubscribedProducts {
-            querySucceed { subscriptions ->
-                lastLiveCheckMs = System.currentTimeMillis()
-                val activePurchase = subscriptions.firstOrNull { isPurchaseValid(it) }
-                val active = activePurchase != null
-                val sku = activePurchase?.productId
-                scope.launch {
-                    preferences.setAdFreeSubscription(active = active, sku = sku)
+        try {
+            activePayment.getSubscribedProducts {
+                querySucceed { subscriptions ->
+                    lastLiveCheckMs = System.currentTimeMillis()
+                    val activePurchase = subscriptions.firstOrNull { isPurchaseValid(it) }
+                    val active = activePurchase != null
+                    val sku = activePurchase?.productId
+                    scope.launch {
+                        runCatching { preferences.setAdFreeSubscription(active = active, sku = sku) }
+                    }
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        isAdFree = active,
+                        activeSku = sku,
+                        statusMessage = when {
+                            !showFeedback -> _state.value.statusMessage
+                            active -> "اشتراک بدون آگهی شما فعال است."
+                            else -> "اشتراک فعالی روی حساب کافه بازار شما پیدا نشد."
+                        },
+                        isError = false
+                    )
                 }
-                _state.value = _state.value.copy(
-                    loading = false,
-                    isAdFree = active,
-                    activeSku = sku,
-                    statusMessage = when {
-                        !showFeedback -> _state.value.statusMessage
-                        active -> "اشتراک بدون آگهی شما فعال است."
-                        else -> "اشتراک فعالی روی حساب کافه بازار شما پیدا نشد."
-                    },
-                    isError = false
-                )
+                queryFailed { err ->
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        statusMessage = if (showFeedback) {
+                            friendlyBazaarError(err, "بررسی وضعیت اشتراک انجام نشد.")
+                        } else _state.value.statusMessage,
+                        isError = showFeedback
+                    )
+                }
             }
-            queryFailed { err ->
-                _state.value = _state.value.copy(
-                    loading = false,
-                    statusMessage = if (showFeedback) {
-                        friendlyBazaarError(err, "بررسی وضعیت اشتراک انجام نشد.")
-                    } else _state.value.statusMessage,
-                    isError = showFeedback
-                )
-            }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliBilling", "op=billing_active_query ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+            _state.value = _state.value.copy(
+                loading = false,
+                statusMessage = if (showFeedback) friendlyBazaarError(t, "بررسی وضعیت اشتراک انجام نشد.") else _state.value.statusMessage,
+                isError = showFeedback
+            )
         }
     }
 
@@ -393,7 +447,7 @@ class BazaarBillingManager(
         }
         lastLiveCheckMs = System.currentTimeMillis()
         scope.launch {
-            preferences.setAdFreeSubscription(active = true, sku = info.productId)
+            runCatching { preferences.setAdFreeSubscription(active = true, sku = info.productId) }
         }
         _state.value = _state.value.copy(
             purchasingSku = null,

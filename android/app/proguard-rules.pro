@@ -50,10 +50,12 @@
     <init>(...);
 }
 
-# Local Gson-serialized session, resume, and library backup models
+# Local Gson-serialized session, resume, cache, banner, and library backup models
+-keep class com.radiosali.app.data.local.CatalogSnapshot { *; }
 -keep class com.radiosali.app.data.local.SavedPlaybackSession { *; }
 -keep class com.radiosali.app.data.local.ResumeEntry { *; }
 -keep class com.radiosali.app.domain.util.RadiosaliLibraryBackup { *; }
+-keep class com.radiosali.app.data.remote.CentralBannerManifest { *; }
 
 # Cafe Bazaar Poolakey in-app billing & AIDL service interfaces
 -keep class ir.cafebazaar.poolakey.** { *; }

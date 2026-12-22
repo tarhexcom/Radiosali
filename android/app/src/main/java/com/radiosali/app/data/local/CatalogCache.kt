@@ -1,10 +1,13 @@
 package com.radiosali.app.data.local
 
 import android.content.Context
+import android.util.Log
+import androidx.annotation.Keep
 import com.google.gson.Gson
 import com.radiosali.app.domain.model.*
 import java.io.File
 
+@Keep
 data class CatalogSnapshot(
     val version: Int = 1,
     val savedAt: Long = System.currentTimeMillis(),
@@ -25,6 +28,66 @@ data class CatalogSnapshot(
 ) {
     fun hasCoreData(): Boolean =
         playlists.isNotEmpty() || liveChannels.isNotEmpty() || popularTracks.isNotEmpty()
+
+    @Suppress("UNCHECKED_CAST")
+    fun sanitized(): CatalogSnapshot {
+        val safeLive = ((liveChannels as List<RadioChannel?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.slug as String?).isNullOrBlank()
+        }
+        val safePlaylists = ((playlists as List<RadioChannel?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.slug as String?).isNullOrBlank()
+        }
+        val safeFeatured = ((featuredTracks as List<RadioTrack?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.title as String?).isNullOrBlank() && !(it.url as String?).isNullOrBlank()
+        }
+        val safeRecent = ((recentTracks as List<RadioTrack?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.title as String?).isNullOrBlank() && !(it.url as String?).isNullOrBlank()
+        }
+        val safePopular = ((popularTracks as List<RadioTrack?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.title as String?).isNullOrBlank() && !(it.url as String?).isNullOrBlank()
+        }
+        val safeAlbums = ((albums as List<RadioAlbum?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.slug as String?).isNullOrBlank()
+        }
+        val safeArtists = ((artists as List<RadioArtist?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.slug as String?).isNullOrBlank()
+        }
+        val safeGenres = ((genres as List<RadioGenre?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.name as String?).isNullOrBlank()
+        }
+        val safePodcasts = ((podcasts as List<RadioPodcast?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.slug as String?).isNullOrBlank()
+        }
+        val safeAudiobooks = ((audiobooks as List<RadioAudiobook?>?) ?: emptyList()).filterNotNull().filter {
+            !(it.slug as String?).isNullOrBlank()
+        }
+        val safeBanners = buildMap<String, CentralBannerSlot> {
+            ((bannerSlots as Map<String, CentralBannerSlot?>?) ?: emptyMap()).forEach { (k, v) ->
+                val cleanKey = (k as String?)?.trim()
+                if (!cleanKey.isNullOrBlank() && v != null) {
+                    put(cleanKey, v)
+                }
+            }
+        }
+        return CatalogSnapshot(
+            version = version,
+            savedAt = savedAt,
+            liveChannels = safeLive,
+            playlists = safePlaylists,
+            featuredTracks = safeFeatured,
+            recentTracks = safeRecent,
+            popularTracks = safePopular,
+            albums = safeAlbums,
+            artists = safeArtists,
+            artistsTotal = artistsTotal.coerceAtLeast(safeArtists.size),
+            genres = safeGenres,
+            podcasts = safePodcasts,
+            podcastsTotal = podcastsTotal.coerceAtLeast(safePodcasts.size),
+            audiobooks = safeAudiobooks,
+            audiobooksTotal = audiobooksTotal.coerceAtLeast(safeAudiobooks.size),
+            bannerSlots = safeBanners
+        )
+    }
 }
 
 /**
@@ -38,30 +101,52 @@ class CatalogCache(
     private val cacheFile = File(context.filesDir, "catalog_cache_v1.json")
 
     fun load(): CatalogSnapshot? {
-        return runCatching {
+        return try {
             if (!cacheFile.exists() || cacheFile.length() == 0L) return null
             val raw = cacheFile.readText(Charsets.UTF_8)
-            val parsed = gson.fromJson(raw, CatalogSnapshot::class.java) ?: return null
-            if (parsed.version != 1 || !parsed.hasCoreData()) null else parsed
-        }.getOrNull()
+            if (raw.isBlank()) {
+                cacheFile.delete()
+                return null
+            }
+            val parsed = gson.fromJson(raw, CatalogSnapshot::class.java)
+            if (parsed == null || parsed.version != 1) {
+                cacheFile.delete()
+                return null
+            }
+            val clean = parsed.sanitized()
+            if (!clean.hasCoreData()) {
+                cacheFile.delete()
+                null
+            } else {
+                clean
+            }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliCache", "op=catalog_cache_load ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+            runCatching { cacheFile.delete() }
+            null
+        }
     }
 
     fun save(snapshot: CatalogSnapshot) {
-        runCatching {
-            if (!snapshot.hasCoreData()) return
-            val trimmed = snapshot.copy(
+        try {
+            val clean = snapshot.sanitized()
+            if (!clean.hasCoreData()) return
+            val trimmed = clean.copy(
                 version = 1,
                 savedAt = System.currentTimeMillis(),
-                popularTracks = snapshot.popularTracks.take(40),
-                albums = snapshot.albums.take(30),
-                genres = snapshot.genres.take(60)
+                popularTracks = clean.popularTracks.take(40),
+                albums = clean.albums.take(30),
+                genres = clean.genres.take(60)
             )
+            val encoded = gson.toJson(trimmed)
             val tmpFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
-            tmpFile.writeText(gson.toJson(trimmed), Charsets.UTF_8)
+            tmpFile.writeText(encoded, Charsets.UTF_8)
             if (!tmpFile.renameTo(cacheFile)) {
-                cacheFile.writeText(gson.toJson(trimmed), Charsets.UTF_8)
+                cacheFile.writeText(encoded, Charsets.UTF_8)
                 tmpFile.delete()
             }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliCache", "op=catalog_cache_save ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
         }
     }
 }

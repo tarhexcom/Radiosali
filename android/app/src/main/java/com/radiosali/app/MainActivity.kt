@@ -2,9 +2,11 @@ package com.radiosali.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -34,12 +36,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         pendingDeepLink.value = ShareAndDeepLinks.parseDeepLink(intent?.data)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching {
+                requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
 
         val app = application as RadiosaliApplication
-        app.billingManager.start()
+        runCatching { app.billingManager.start() }
         setContent {
             val viewModel: MainViewModel = viewModel(
                 factory = MainViewModel.Factory(app)
@@ -94,12 +101,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        (application as RadiosaliApplication).billingManager.refreshSubscriptionOnResume()
+        runCatching { (application as RadiosaliApplication).billingManager.refreshSubscriptionOnResume() }
     }
 
     override fun onDestroy() {
         if (isFinishing) {
-            (application as RadiosaliApplication).billingManager.release()
+            runCatching { (application as RadiosaliApplication).billingManager.release() }
         }
         super.onDestroy()
     }

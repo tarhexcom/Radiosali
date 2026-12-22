@@ -37,6 +37,35 @@ data class PlayableItem(
     val ctaUrl: String? = null
 )
 
+/**
+ * Guards against Gson/R8 leaving non-null Kotlin fields null when deserializing persisted JSON.
+ */
+@Suppress("UNCHECKED_CAST")
+fun PlayableItem?.sanitizeOrNull(): PlayableItem? {
+    val raw = this ?: return null
+    val safeUid = (raw.uid as String?)?.trim().orEmpty()
+    val safeId = (raw.id as String?)?.trim().orEmpty()
+    val safeKind = (raw.kind as PlayableKind?) ?: return null
+    val safeUrl = (raw.url as String?)?.trim().orEmpty()
+    if (safeUid.isEmpty() || safeUrl.isEmpty()) return null
+    val safeTitle = (raw.title as String?)?.trim().orEmpty().ifEmpty { "رادیوسالی" }
+    val safeArtist = (raw.artist as String?)?.trim().orEmpty()
+    val safeArtists = ((raw.artists as List<ArtistRef>?) ?: emptyList()).filterNotNull().filter {
+        (it.name as String?) != null && (it.slug as String?) != null
+    }
+    val safeMirrors = ((raw.mirrors as List<String>?) ?: emptyList()).filterNotNull().filter { it.isNotBlank() }
+    return raw.copy(
+        uid = safeUid,
+        id = safeId.ifEmpty { safeUid },
+        kind = safeKind,
+        title = safeTitle,
+        artist = safeArtist,
+        artists = safeArtists,
+        url = safeUrl,
+        mirrors = safeMirrors
+    )
+}
+
 data class AdScheduleRule(
     val kind: String = "voleh",
     @SerializedName("every_n_tracks") val everyNTracks: Int = 0,

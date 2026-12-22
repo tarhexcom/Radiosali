@@ -110,7 +110,7 @@ class PlayerController(
     }
 
     init {
-        lastSessionStore.load()?.let { saved ->
+        runCatching { lastSessionStore.load() }.getOrNull()?.let { saved ->
             _state.value = _state.value.copy(
                 currentItem = saved.currentItem,
                 queue = saved.queue,
@@ -1072,9 +1072,9 @@ class PlayerController(
                         it.title.equals(item.title, ignoreCase = true) &&
                             it.artist.equals(item.artist, ignoreCase = true)
                     }
-                if (matched != null && _state.value.currentItem?.uid == item.uid) {
+                val cur = _state.value.currentItem
+                if (matched != null && cur != null && cur.uid == item.uid) {
                     val enriched = matched.toPlayable()
-                    val cur = _state.value.currentItem!!
                     _state.value = _state.value.copy(
                         currentItem = cur.copy(
                             lyrics = enriched.lyrics ?: cur.lyrics,

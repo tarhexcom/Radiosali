@@ -112,11 +112,15 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
     val playlistPickerItem: StateFlow<PlayableItem?> = _playlistPickerItem.asStateFlow()
 
     val likedItems: StateFlow<List<PlayableItem>> = dao.observeLiked().map { list ->
-        list.mapNotNull { runCatching { gson.fromJson(it.payloadJson, PlayableItem::class.java) }.getOrNull() }
+        list.mapNotNull {
+            runCatching { gson.fromJson(it.payloadJson, PlayableItem::class.java).sanitizeOrNull() }.getOrNull()
+        }.distinctBy { it.uid }
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val recentItems: StateFlow<List<PlayableItem>> = dao.observeRecent().map { list ->
-        list.mapNotNull { runCatching { gson.fromJson(it.payloadJson, PlayableItem::class.java) }.getOrNull() }
+        list.mapNotNull {
+            runCatching { gson.fromJson(it.payloadJson, PlayableItem::class.java).sanitizeOrNull() }.getOrNull()
+        }.distinctBy { it.uid }
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val downloads: StateFlow<List<OfflineDownloadUi>> = app.downloadManager.downloads
@@ -125,7 +129,9 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
     val userPlaylists: StateFlow<List<UserPlaylistUi>> = dao.observeUserPlaylists().map { list ->
         list.map { entity ->
             val items: List<PlayableItem> = try {
-                gson.fromJson(entity.itemsJson, Array<PlayableItem>::class.java)?.toList().orEmpty()
+                gson.fromJson(entity.itemsJson, Array<PlayableItem?>::class.java)
+                    ?.mapNotNull { it.sanitizeOrNull() }
+                    .orEmpty()
             } catch (e: Exception) {
                 Log.w("RadiosaliLive", LiveChannelParser.formatDiagnosticLog("parse_user_playlist", "Library", error = e))
                 emptyList()
@@ -139,31 +145,33 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     init {
-        val cached = app.catalogCache.load()
+        val cached = runCatching { app.catalogCache.load() }.getOrNull()
         if (cached != null) {
-            _catalog.value = CatalogUiState(
-                loading = false,
-                liveLoading = false,
-                liveChannels = cached.liveChannels,
-                playlists = cached.playlists,
-                featuredTracks = cached.featuredTracks,
-                recentTracks = cached.recentTracks,
-                popularTracks = cached.popularTracks,
-                albums = cached.albums,
-                artists = cached.artists,
-                artistsTotal = cached.artistsTotal,
-                genres = cached.genres,
-                podcasts = cached.podcasts,
-                podcastsTotal = cached.podcastsTotal.coerceAtLeast(cached.podcasts.size),
-                audiobooks = cached.audiobooks,
-                audiobooksTotal = cached.audiobooksTotal.coerceAtLeast(cached.audiobooks.size),
-                bannerSlots = cached.bannerSlots
-            )
-            val cachedSlug = cached.playlists.firstOrNull { !it.hub }?.slug
-                ?: cached.playlists.firstOrNull()?.slug
-                ?: cached.liveChannels.firstOrNull()?.slug
-            if (!cachedSlug.isNullOrBlank()) {
-                app.playerController.setDefaultPolicySlug(cachedSlug)
+            runCatching {
+                _catalog.value = CatalogUiState(
+                    loading = false,
+                    liveLoading = false,
+                    liveChannels = cached.liveChannels,
+                    playlists = cached.playlists,
+                    featuredTracks = cached.featuredTracks,
+                    recentTracks = cached.recentTracks,
+                    popularTracks = cached.popularTracks,
+                    albums = cached.albums,
+                    artists = cached.artists,
+                    artistsTotal = cached.artistsTotal,
+                    genres = cached.genres,
+                    podcasts = cached.podcasts,
+                    podcastsTotal = cached.podcastsTotal.coerceAtLeast(cached.podcasts.size),
+                    audiobooks = cached.audiobooks,
+                    audiobooksTotal = cached.audiobooksTotal.coerceAtLeast(cached.audiobooks.size),
+                    bannerSlots = cached.bannerSlots
+                )
+                val cachedSlug = cached.playlists.firstOrNull { !it.hub }?.slug
+                    ?: cached.playlists.firstOrNull()?.slug
+                    ?: cached.liveChannels.firstOrNull()?.slug
+                if (!cachedSlug.isNullOrBlank()) {
+                    app.playerController.setDefaultPolicySlug(cachedSlug)
+                }
             }
         }
         loadCatalog()

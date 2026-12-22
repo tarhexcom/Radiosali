@@ -8,6 +8,7 @@ import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.domain.model.OfflineDownloadUi
 import com.radiosali.app.domain.model.PlayableItem
 import com.radiosali.app.domain.model.PlayableKind
+import com.radiosali.app.domain.model.sanitizeOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,7 +32,8 @@ class DownloadManager(
     val downloads: Flow<List<OfflineDownloadUi>> = dao.observeDownloads().map { list ->
         list.mapNotNull { entity ->
             runCatching {
-                val item = gson.fromJson(entity.payloadJson, PlayableItem::class.java)
+                val item = gson.fromJson(entity.payloadJson, PlayableItem::class.java).sanitizeOrNull()
+                    ?: return@runCatching null
                 OfflineDownloadUi(
                     uid = entity.uid,
                     item = item,

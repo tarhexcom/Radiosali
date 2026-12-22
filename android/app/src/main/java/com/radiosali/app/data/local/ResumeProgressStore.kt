@@ -1,15 +1,18 @@
 package com.radiosali.app.data.local
 
 import android.content.Context
+import android.util.Log
+import androidx.annotation.Keep
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import com.radiosali.app.domain.model.PlayableItem
 import com.radiosali.app.domain.model.PlayableKind
+import com.radiosali.app.domain.model.sanitizeOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
+@Keep
 data class ResumeEntry(
     val uid: String,
     val item: PlayableItem,
@@ -82,34 +85,59 @@ class ResumeProgressStore(
     }
 
     @Synchronized
+    @Suppress("UNCHECKED_CAST")
     private fun loadFromDisk() {
-        runCatching {
+        try {
             if (!storeFile.exists() || storeFile.length() == 0L) return
             val raw = storeFile.readText(Charsets.UTF_8)
-            val arr = gson.fromJson(raw, Array<ResumeEntry>::class.java) ?: return
+            if (raw.isBlank()) {
+                storeFile.delete()
+                return
+            }
+            val arr = gson.fromJson(raw, Array<ResumeEntry?>::class.java) ?: run {
+                storeFile.delete()
+                return
+            }
             map.clear()
-            arr.sortedByDescending { it.updatedAt }
+            arr.filterNotNull()
+                .sortedByDescending { it.updatedAt }
                 .take(ResumeRules.MAX_ENTRIES)
                 .forEach { entry ->
-                    if (entry.uid.isNotBlank() && ResumeRules.isTrackable(entry.item.kind)) {
-                        map[entry.uid] = entry
+                    val safeUid = (entry.uid as String?)?.trim().orEmpty()
+                    val safeItem = (entry.item as PlayableItem?).sanitizeOrNull()
+                    if (
+                        safeUid.isNotEmpty() &&
+                        safeItem != null &&
+                        ResumeRules.isTrackable(safeItem.kind) &&
+                        entry.positionSeconds.isFinite() &&
+                        entry.durationSeconds.isFinite()
+                    ) {
+                        map[safeUid] = entry.copy(uid = safeUid, item = safeItem)
                     }
                 }
             _entries.value = map.values.sortedByDescending { it.updatedAt }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliResume", "op=resume_load ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
+            map.clear()
+            _entries.value = emptyList()
+            runCatching { storeFile.delete() }
         }
     }
 
     @Synchronized
     private fun flushToDisk() {
-        runCatching {
+        try {
             val sorted = map.values.sortedByDescending { it.updatedAt }.take(ResumeRules.MAX_ENTRIES)
             _entries.value = sorted
+            val encoded = gson.toJson(sorted)
             val tmpFile = File(storeFile.parentFile, "${storeFile.name}.tmp")
-            tmpFile.writeText(gson.toJson(sorted), Charsets.UTF_8)
+            tmpFile.writeText(encoded, Charsets.UTF_8)
             if (!tmpFile.renameTo(storeFile)) {
-                storeFile.writeText(gson.toJson(sorted), Charsets.UTF_8)
+                storeFile.writeText(encoded, Charsets.UTF_8)
                 tmpFile.delete()
             }
+        } catch (t: Throwable) {
+            Log.w("RadiosaliResume", "op=resume_flush ex=${t.javaClass.name} msg=${t.message.orEmpty()}")
         }
     }
 

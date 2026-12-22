@@ -157,7 +157,7 @@ fun RadiosaliApp(
                     catalog.error != null -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(catalog.error!!, fontWeight = FontWeight.Bold)
+                                Text(catalog.error.orEmpty(), fontWeight = FontWeight.Bold)
                                 Button(onClick = viewModel::loadCatalog) { Text("تلاش مجدد") }
                             }
                         }
@@ -424,8 +424,7 @@ fun RadiosaliApp(
                 }
             }
 
-            if (playerState.currentItem != null) {
-                val cur = playerState.currentItem!!
+            playerState.currentItem?.let { cur ->
                 PersistentMiniPlayer(
                     state = playerState,
                     isLiked = cur.uid in likedIds,
@@ -445,8 +444,9 @@ fun RadiosaliApp(
         }
 
         // Full-Screen Now Playing Sheet
-        if (playerState.isNowPlayingOpen && playerState.currentItem != null) {
-            val cur = playerState.currentItem!!
+        val fullPlayerItem = playerState.currentItem
+        if (playerState.isNowPlayingOpen && fullPlayerItem != null) {
+            val cur = fullPlayerItem
             FullPlayerSheet(
                 state = playerState,
                 isLiked = cur.uid in likedIds,
@@ -493,7 +493,7 @@ fun RadiosaliApp(
                             ) {
                                 TextButton(
                                     onClick = {
-                                        viewModel.addTrackToUserPlaylist(pl.id, pickerItem!!)
+                                        pickerItem?.let { viewModel.addTrackToUserPlaylist(pl.id, it) }
                                         viewModel.setPlaylistPickerItem(null)
                                     },
                                     modifier = Modifier.fillMaxWidth()
