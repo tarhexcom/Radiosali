@@ -5,6 +5,10 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.radiosali.app"
     compileSdk = 35
@@ -34,6 +38,11 @@ android {
         buildConfigField("String", "BAZAAR_RSA_PUBLIC_KEY", "\"$bazaarRsaKey\"")
         buildConfigField("String", "BAZAAR_SKU_MONTHLY", "\"radiosali_adfree_monthly\"")
         buildConfigField("String", "BAZAAR_SKU_YEARLY", "\"radiosali_adfree_yearly\"")
+
+        // Public Firebase identifiers matching web firebase-applet-config.json
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"celtic-paratext-xh5g6\"")
+        buildConfigField("String", "FIREBASE_DATABASE_ID", "\"ai-studio-radiosali-d6904eb5-2795-4b0f-b58d-a90d3e88285f\"")
+        buildConfigField("String", "FIREBASE_WEB_CLIENT_ID", "\"95447747615-iatd5olo0sb2oikjsrtsn267tqoqhjou.apps.googleusercontent.com\"")
     }
 
     signingConfigs {
@@ -131,8 +140,16 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)
+    implementation(libs.kotlinx.coroutines.play.services)
 
     implementation(libs.cafebazaar.poolakey)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.google.id)
 
     testImplementation(libs.junit)
 }

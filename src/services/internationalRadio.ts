@@ -7,7 +7,7 @@ export async function loadInternationalRadios(): Promise<InternationalRadioStati
   if (cachedStations) return cachedStations;
   if (inflightPromise) return inflightPromise;
 
-  inflightPromise = fetch('/international-radios.json?v=6')
+  inflightPromise = fetch('/international-radios.json?v=7')
     .then(async (res) => {
       if (!res.ok) {
         throw new Error('خطا در دریافت فهرست رادیوهای بین‌المللی.');

@@ -40,6 +40,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.radiosali.app.R
+import com.radiosali.app.auth.UserAccountInfo
 import com.radiosali.app.data.remote.toPlayable
 import com.radiosali.app.domain.model.*
 import com.radiosali.app.domain.util.LyricsParser
@@ -274,9 +275,11 @@ fun TopSearchHeader(
     onTrackPlay: (PlayableItem, List<PlayableItem>) -> Unit,
     onPodcastClick: (RadioPodcast) -> Unit,
     onAudiobookClick: (RadioAudiobook) -> Unit,
-    onSubmitFullSearch: (String) -> Unit
+    onSubmitFullSearch: (String) -> Unit,
+    authUser: UserAccountInfo? = null
 ) {
     var dropdownOpen by remember { mutableStateOf(false) }
+    var avatarFailed by remember(authUser?.photoUrl) { mutableStateOf(false) }
     val palette = MaterialTheme.radiosali
 
     Column(
@@ -341,12 +344,30 @@ fun TopSearchHeader(
                             .background(palette.mintSoftBg)
                             .border(1.dp, RadiosaliColors.MintPrimary.copy(alpha = 0.30f), CircleShape)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = "پروفایل کاربری",
-                            tint = palette.mintText,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        val photo = authUser?.photoUrl.orEmpty()
+                        if (authUser != null && photo.isNotEmpty() && !avatarFailed) {
+                            AsyncImage(
+                                model = photo,
+                                contentDescription = authUser.displayName,
+                                contentScale = ContentScale.Crop,
+                                onError = { avatarFailed = true },
+                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            )
+                        } else if (authUser != null) {
+                            Text(
+                                text = authUser.displayName.firstOrNull()?.uppercase() ?: "U",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp,
+                                color = palette.mintText
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = "پروفایل کاربری",
+                                tint = palette.mintText,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }

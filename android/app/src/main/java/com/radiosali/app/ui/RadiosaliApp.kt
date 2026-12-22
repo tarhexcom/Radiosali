@@ -40,6 +40,7 @@ import com.radiosali.app.R
 import com.radiosali.app.domain.model.AppTab
 import com.radiosali.app.domain.model.DetailRoute
 import androidx.activity.result.ActivityResultRegistry
+import com.radiosali.app.auth.RadiosaliAuthManager
 import com.radiosali.app.billing.BazaarBillingManager
 import com.radiosali.app.playback.DownloadManager
 import com.radiosali.app.playback.PlayerController
@@ -57,6 +58,7 @@ fun RadiosaliApp(
     playerController: PlayerController,
     downloadManager: DownloadManager,
     billingManager: BazaarBillingManager,
+    authManager: RadiosaliAuthManager,
     activityResultRegistry: ActivityResultRegistry
 ) {
     val catalog by viewModel.catalog.collectAsStateWithLifecycle()
@@ -84,6 +86,8 @@ fun RadiosaliApp(
     val playerState by playerController.state.collectAsStateWithLifecycle()
     val resumeEntries by playerController.resumeEntries.collectAsStateWithLifecycle()
     val billingState by billingManager.state.collectAsStateWithLifecycle()
+    val authState by authManager.state.collectAsStateWithLifecycle()
+    val activityContext = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(billingState.isAdFree) {
         playerController.setAdFree(billingState.isAdFree)
@@ -145,7 +149,8 @@ fun RadiosaliApp(
                 onAudiobookClick = { book -> viewModel.openDetail(DetailRoute.Audiobook(book.slug, book.title)) },
                 onSubmitFullSearch = { q ->
                     viewModel.navigateExplore(com.radiosali.app.domain.model.ExploreSection.SEARCH, q)
-                }
+                },
+                authUser = authState.user
             )
 
             // Main Content
@@ -314,6 +319,19 @@ fun RadiosaliApp(
                             },
                             onRefreshSubscription = {
                                 billingManager.refreshAll(showFeedback = true)
+                            },
+                            authState = authState,
+                            onSignInWithGoogle = { hint ->
+                                authManager.signInWithGoogle(activityContext, hint)
+                            },
+                            onUpdateDisplayName = { name, onDone ->
+                                authManager.updateDisplayName(name, onDone)
+                            },
+                            onSignOut = {
+                                authManager.signOut()
+                            },
+                            onClearAuthError = {
+                                authManager.clearError()
                             }
                         )
                     }

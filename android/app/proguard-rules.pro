@@ -63,6 +63,17 @@
 -keep class com.farsitel.bazaar.** { *; }
 -dontwarn com.farsitel.bazaar.**
 
+# Firebase Auth, Firestore, Credential Manager, and Google ID Sign-In
+-keep class com.google.firebase.** { *; }
+-dontwarn com.google.firebase.**
+-keep class com.google.android.gms.common.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-dontwarn com.google.android.gms.**
+-keep class androidx.credentials.** { *; }
+-dontwarn androidx.credentials.**
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn com.google.android.libraries.identity.googleid.**
+
 # Ignore benign warnings from transitive dependencies
 -dontwarn okhttp3.**
 -dontwarn okio.**

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,10 +33,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
+import coil.compose.AsyncImage
 import com.radiosali.app.R
+import com.radiosali.app.auth.AuthUiState
 import com.radiosali.app.billing.BillingUiState
 import com.radiosali.app.domain.model.*
 import com.radiosali.app.domain.util.BackupImportSummary
+import com.radiosali.app.domain.util.GmailUtils
 import com.radiosali.app.domain.util.LyricsParser
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.ui.components.ArtworkImage
@@ -984,7 +991,12 @@ fun ProfileScreen(
     onImportBackupJson: suspend (String) -> BackupImportSummary = { BackupImportSummary(0, 0, 0) },
     billingState: BillingUiState = BillingUiState(),
     onPurchaseSubscription: (String) -> Unit = {},
-    onRefreshSubscription: () -> Unit = {}
+    onRefreshSubscription: () -> Unit = {},
+    authState: AuthUiState = AuthUiState(),
+    onSignInWithGoogle: (String?) -> Unit = {},
+    onUpdateDisplayName: (String, (Boolean) -> Unit) -> Unit = { _, _ -> },
+    onSignOut: () -> Unit = {},
+    onClearAuthError: () -> Unit = {}
 ) {
     val palette = MaterialTheme.radiosali
     val context = LocalContext.current
@@ -995,6 +1007,14 @@ fun ProfileScreen(
     var backupIsError by remember { mutableStateOf(false) }
     var backupBusy by remember { mutableStateOf(false) }
     var confirmClearOffline by remember { mutableStateOf(false) }
+    var emailInput by remember(authState.rememberedEmail) { mutableStateOf(authState.rememberedEmail) }
+    var avatarFailed by remember(authState.user?.photoUrl) { mutableStateOf(false) }
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember { mutableStateOf("") }
+
+    val normalizedEmailInput = remember(emailInput) { GmailUtils.normalizeEmail(emailInput) }
+    val inputIsValidEmail = remember(normalizedEmailInput) { GmailUtils.isValidEmail(normalizedEmailInput) }
+    val inputIsGmail = remember(normalizedEmailInput) { GmailUtils.isGmailAddress(normalizedEmailInput) }
 
     LaunchedEffect(downloadsCount) {
         if (downloadsCount == 0) confirmClearOffline = false
@@ -1071,46 +1091,406 @@ fun ProfileScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 148.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Profile Hero Card
+        // 1. Profile & Simple Google/Gmail Account Card
         item {
+            val activeUser = authState.user
             RsCard(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(CircleShape)
-                            .background(palette.mintSoftBg),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = palette.mintText,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = if (isFa) "پروفایل و تنظیمات radiosali" else "radiosali Profile & Settings",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (isFa) {
-                                "${LyricsParser.formatPersianCount(likedCount)} علاقه‌مندی · ${LyricsParser.formatPersianCount(playlistsCount)} پلی‌لیست شخصی · ${LyricsParser.formatPersianCount(downloadsCount)} فایل آفلاین"
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(palette.mintSoftBg)
+                                .border(1.dp, RadiosaliColors.MintPrimary.copy(alpha = 0.25f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (activeUser != null && activeUser.photoUrl.isNotEmpty() && !avatarFailed) {
+                                AsyncImage(
+                                    model = activeUser.photoUrl,
+                                    contentDescription = activeUser.displayName,
+                                    contentScale = ContentScale.Crop,
+                                    onError = { avatarFailed = true },
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                )
+                            } else if (activeUser != null) {
+                                Text(
+                                    text = activeUser.displayName.firstOrNull()?.uppercase() ?: "U",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = palette.mintText
+                                )
                             } else {
-                                "$likedCount favorites · $playlistsCount playlists · $downloadsCount offline"
-                            },
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                                Icon(
+                                    Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = palette.mintText,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (activeUser != null) {
+                                if (editingName) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = nameDraft,
+                                            onValueChange = {
+                                                if (it.length <= GmailUtils.DISPLAY_NAME_MAX_LENGTH) nameDraft = it
+                                            },
+                                            singleLine = true,
+                                            shape = CircleShape,
+                                            placeholder = { Text(if (isFa) "نام نمایشی" else "Display name", fontSize = 12.sp) },
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedContainerColor = palette.cardBg,
+                                                unfocusedContainerColor = palette.inputBg,
+                                                focusedBorderColor = RadiosaliColors.MintPrimary,
+                                                unfocusedBorderColor = palette.cardBorder,
+                                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                                cursorColor = RadiosaliColors.MintPrimary
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                val clean = nameDraft.trim()
+                                                if (clean.isNotEmpty()) {
+                                                    onUpdateDisplayName(clean) { ok ->
+                                                        if (ok) editingName = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = !authState.savingName,
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(RadiosaliColors.MintPrimary)
+                                        ) {
+                                            if (authState.savingName) {
+                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                            } else {
+                                                Icon(Icons.Rounded.Check, contentDescription = "ذخیره", tint = Color.White, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { editingName = false },
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.inputBg)
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "انصراف", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = activeUser.displayName,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                nameDraft = activeUser.displayName
+                                                editingName = true
+                                            },
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.inputBg)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Edit,
+                                                contentDescription = "ویرایش نام",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = activeUser.email,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr)
+                                )
+                                if (activeUser.emailVerified) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = palette.mintText,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (activeUser.isGmail) {
+                                                if (isFa) "جیمیل شناسایی و تأیید شد" else "Gmail verified"
+                                            } else {
+                                                if (isFa) "ایمیل تأیید شد" else "Email verified"
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.mintText
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = if (isFa) "حساب کاربری و تنظیمات" else "Account & Settings",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isFa) {
+                                        "${LyricsParser.formatPersianCount(likedCount)} علاقه‌مندی · ${LyricsParser.formatPersianCount(playlistsCount)} پلی‌لیست · ${LyricsParser.formatPersianCount(downloadsCount)} آفلاین"
+                                    } else {
+                                        "$likedCount favorites · $playlistsCount playlists · $downloadsCount offline"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeUser != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isFa) {
+                                    "${LyricsParser.formatPersianCount(likedCount)} علاقه‌مندی · ${LyricsParser.formatPersianCount(playlistsCount)} پلی‌لیست · ${LyricsParser.formatPersianCount(downloadsCount)} آفلاین"
+                                } else {
+                                    "$likedCount favorites · $playlistsCount playlists · $downloadsCount offline"
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = onSignOut,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Logout,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isFa) "خروج" else "Sign out",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = if (isFa) {
+                                    "ورود و ثبت‌نام خودکار با جیمیل گوشی — بدون نیاز به رمز عبور."
+                                } else {
+                                    "One-tap sign in or sign up with your Google/Gmail account."
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedTextField(
+                                value = emailInput,
+                                onValueChange = { emailInput = it },
+                                placeholder = {
+                                    Text(
+                                        text = if (isFa) "جیمیل شما (اختیاری برای یادآوری)" else "Your Gmail (optional)",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.Email,
+                                        contentDescription = null,
+                                        tint = if (inputIsGmail) palette.mintText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (emailInput.isNotEmpty()) {
+                                        IconButton(onClick = { emailInput = "" }) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "پاک کردن",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+                                shape = CircleShape,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = palette.cardBg,
+                                    unfocusedContainerColor = palette.inputBg,
+                                    focusedBorderColor = RadiosaliColors.MintPrimary,
+                                    unfocusedBorderColor = if (inputIsGmail) RadiosaliColors.MintPrimary.copy(alpha = 0.55f) else palette.cardBorder,
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    cursorColor = RadiosaliColors.MintPrimary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (normalizedEmailInput.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (inputIsGmail) {
+                                        Icon(Icons.Rounded.CheckCircle, null, tint = palette.mintText, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            text = if (isFa) "جیمیل شناسایی شد — با یک لمس وارد شوید." else "Gmail detected — continue with one tap.",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.mintText
+                                        )
+                                    } else if (inputIsValidEmail) {
+                                        Text(
+                                            text = if (isFa) "این ایمیل با جیمیل نیست؛ برای ورود ساده یک حساب Google انتخاب کنید." else "Not a Gmail address; pick a Google account below.",
+                                            fontSize = 11.sp,
+                                            color = palette.amberText
+                                        )
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    avatarFailed = false
+                                    onSignInWithGoogle(normalizedEmailInput.takeIf { it.isNotEmpty() && inputIsValidEmail })
+                                },
+                                enabled = !authState.signingIn,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.cardBg,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                if (authState.signingIn) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = RadiosaliColors.MintPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isFa) "در حال اتصال به گوگل..." else "Connecting to Google...",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_google_g),
+                                        contentDescription = "Google",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isFa) "ورود یا ثبت‌نام سریع با جیمیل" else "Continue with Google / Gmail",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+
+                            if (!authState.configured && authState.authReady) {
+                                Text(
+                                    text = if (isFa) {
+                                        "برای فعال شدن ورود نیتیو در APK، فایل google-services.json پروژه Firebase را داخل android/app قرار دهید و دوباره بیلد بگیرید."
+                                    } else {
+                                        "Place google-services.json in android/app and rebuild the APK to activate native Google sign-in."
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+                    }
+
+                    authState.errorMessage?.let { errMsg ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.30f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = errMsg,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onClearAuthError,
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "بستن",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

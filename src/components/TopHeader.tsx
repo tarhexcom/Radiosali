@@ -10,6 +10,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { searchRadio, trackToPlayable } from '../services/radioApi';
 import type { AppLanguage, AppTab, DetailView, SearchResults } from '../types/radio';
@@ -35,6 +36,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onSubmitFullSearch,
 }) => {
   const { playItem } = usePlayer();
+  const { user } = useAuth();
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [user?.photoUrl]);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -139,9 +146,23 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               type="button"
               onClick={() => onSelectTab('profile')}
               aria-label={isFa ? 'پروفایل کاربری' : 'User Profile'}
-              className="min-h-[40px] min-w-[40px] rounded-full bg-[#E5F8F3] dark:bg-[#39C9AD]/15 border border-[#39C9AD]/30 flex items-center justify-center text-[#28A88F] dark:text-[#54D5BD] cursor-pointer"
+              className="relative min-h-[40px] min-w-[40px] rounded-full bg-[#E5F8F3] dark:bg-[#39C9AD]/15 border border-[#39C9AD]/30 flex items-center justify-center text-[#28A88F] dark:text-[#54D5BD] overflow-hidden cursor-pointer"
             >
-              <User className="w-4 h-4" />
+              {user?.photoUrl && !imgFailed ? (
+                <img
+                  src={user.photoUrl}
+                  alt={user.displayName}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : user ? (
+                <span className="text-xs font-extrabold">
+                  {user.displayName.charAt(0).toUpperCase()}
+                </span>
+              ) : (
+                <User className="w-4 h-4" />
+              )}
             </button>
           </div>
         </div>
@@ -481,8 +502,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             onClick={() => onSelectTab('profile')}
             className="min-h-[42px] px-3.5 rounded-full bg-[#E5F8F3] dark:bg-[#39C9AD]/15 border border-[#39C9AD]/30 hover:bg-[#39C9AD] hover:text-white text-[#28A88F] dark:text-[#54D5BD] flex items-center gap-2 text-xs font-bold transition-colors cursor-pointer"
           >
-            <User className="w-4 h-4 shrink-0" />
-            <span>{isFa ? 'پروفایل کاربری' : 'Profile'}</span>
+            {user?.photoUrl && !imgFailed ? (
+              <img
+                src={user.photoUrl}
+                alt={user.displayName}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="w-6 h-6 rounded-full object-cover shrink-0"
+              />
+            ) : (
+              <User className="w-4 h-4 shrink-0" />
+            )}
+            <span className="max-w-[120px] truncate">
+              {user ? user.displayName : isFa ? 'ورود با جیمیل' : 'Sign in'}
+            </span>
           </button>
         </div>
       </div>

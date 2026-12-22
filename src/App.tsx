@@ -11,12 +11,14 @@ import {
   Sun,
   User,
 } from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlayerBar } from './components/PlayerBar';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
 import { TopHeader } from './components/TopHeader';
+import { AuthProvider } from './context/AuthContext';
 import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import {
   fetchAlbums,
@@ -808,8 +810,12 @@ const RadioAppShell: React.FC = () => {
 
 export default function App() {
   return (
-    <PlayerProvider>
-      <RadioAppShell />
-    </PlayerProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <PlayerProvider>
+          <RadioAppShell />
+        </PlayerProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

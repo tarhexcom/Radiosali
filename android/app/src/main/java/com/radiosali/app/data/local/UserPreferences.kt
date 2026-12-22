@@ -22,6 +22,7 @@ class UserPreferences(private val context: Context) {
     private val KEY_PINNED_INTL = stringPreferencesKey("pinned_intl_ids")
     private val KEY_AD_FREE_ACTIVE = booleanPreferencesKey("bazaar_ad_free_active")
     private val KEY_AD_FREE_SKU = stringPreferencesKey("bazaar_ad_free_sku")
+    private val KEY_REMEMBERED_EMAIL = stringPreferencesKey("remembered_gmail_email")
 
     private val safeData: Flow<Preferences> = context.dataStore.data.catch { err ->
         if (err is IOException) emit(emptyPreferences()) else throw err
@@ -32,6 +33,7 @@ class UserPreferences(private val context: Context) {
     val bannerEndpoint: Flow<String> = safeData.map { it[KEY_BANNER_ENDPOINT] ?: "" }
     val adFreeActive: Flow<Boolean> = safeData.map { it[KEY_AD_FREE_ACTIVE] ?: false }
     val adFreeSku: Flow<String?> = safeData.map { it[KEY_AD_FREE_SKU]?.takeIf { s -> s.isNotBlank() } }
+    val rememberedEmail: Flow<String> = safeData.map { it[KEY_REMEMBERED_EMAIL]?.trim().orEmpty() }
     val recentPlaylistSlugs: Flow<List<String>> = safeData.map { prefs ->
         prefs[KEY_RECENT_PLAYLISTS]
             ?.split(",")
@@ -112,6 +114,17 @@ class UserPreferences(private val context: Context) {
                 prefs[KEY_AD_FREE_SKU] = sku.trim()
             } else {
                 prefs.remove(KEY_AD_FREE_SKU)
+            }
+        }
+    }
+
+    suspend fun setRememberedEmail(email: String) {
+        val clean = email.trim().lowercase()
+        context.dataStore.edit { prefs ->
+            if (clean.isNotEmpty()) {
+                prefs[KEY_REMEMBERED_EMAIL] = clean
+            } else {
+                prefs.remove(KEY_REMEMBERED_EMAIL)
             }
         }
     }

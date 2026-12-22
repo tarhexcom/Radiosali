@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
 
         val app = application as RadiosaliApplication
         runCatching { app.billingManager.start() }
+        runCatching { app.authManager.start() }
         setContent {
             val viewModel: MainViewModel = viewModel(
                 factory = MainViewModel.Factory(app)
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
                         playerController = app.playerController,
                         downloadManager = app.downloadManager,
                         billingManager = app.billingManager,
+                        authManager = app.authManager,
                         activityResultRegistry = activityResultRegistry
                     )
                 }
@@ -107,6 +109,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         if (isFinishing) {
             runCatching { (application as RadiosaliApplication).billingManager.release() }
+            runCatching { (application as RadiosaliApplication).authManager.release() }
         }
         super.onDestroy()
     }

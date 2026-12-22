@@ -1,10 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  CheckCircle2,
   Download,
   ExternalLink,
   Globe,
   HardDrive,
+  Loader2,
+  LogOut,
+  Mail,
   Moon,
+  Pencil,
   Radio,
   ShieldCheck,
   Sliders,
@@ -12,11 +18,19 @@ import {
   Trash2,
   Upload,
   User,
+  X,
 } from 'lucide-react';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { formatBytes } from '../services/offlineCache';
 import type { AppLanguage } from '../types/radio';
+import {
+  DISPLAY_NAME_MAX_LENGTH,
+  isGmailAddress,
+  isValidEmail,
+  normalizeEmail,
+} from '../utils/gmail';
 import {
   createLibraryBackupPayload,
   downloadLibraryBackupFile,
@@ -59,11 +73,49 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     importLibraryData,
   } = usePlayer();
 
+  const {
+    user,
+    authReady,
+    signingIn,
+    savingName,
+    rememberedEmail,
+    authError,
+    setRememberedEmail,
+    clearAuthError,
+    signInWithGoogle,
+    updateDisplayName,
+    signOutUser,
+  } = useAuth();
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [backupMessage, setBackupMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
+  const [emailInput, setEmailInput] = useState(rememberedEmail);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
 
   const isFa = language === 'fa';
+  const normalizedInput = normalizeEmail(emailInput);
+  const inputIsValidEmail = isValidEmail(normalizedInput);
+  const inputIsGmail = isGmailAddress(normalizedInput);
+
+  const handleGoogleLogin = async (hint?: string) => {
+    setAvatarFailed(false);
+    const chosenHint = (hint ?? normalizedInput).trim();
+    if (chosenHint && isValidEmail(chosenHint)) {
+      setRememberedEmail(chosenHint);
+    }
+    await signInWithGoogle(chosenHint || undefined);
+  };
+
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = nameDraft.trim();
+    if (!clean) return;
+    const ok = await updateDisplayName(clean);
+    if (ok) setEditingName(false);
+  };
 
   const handleExportBackup = () => {
     try {
@@ -127,28 +179,260 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Profile Hero Card */}
-      <section className="rounded-3xl rs-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-        <div className="flex items-center gap-4">
-          <span className="w-16 h-16 rounded-full bg-[#E5F8F3] dark:bg-[#39C9AD]/18 text-[#39C9AD] flex items-center justify-center shrink-0">
-            <User className="w-8 h-8" />
-          </span>
-          <div className="space-y-1">
-            <h1 className="text-xl sm:text-2xl font-extrabold text-[#22242B] dark:text-zinc-50">
-              {isFa ? 'پروفایل و تنظیمات radiosali' : 'radiosali Profile & Settings'}
-            </h1>
-            <p className="text-xs sm:text-sm text-[#9297A3]">
-              {isFa
-                ? `${formatPersianCount(likedItems.length)} علاقه‌مندی · ${formatPersianCount(
-                    userPlaylists.length
-                  )} پلی‌لیست شخصی · ${formatPersianCount(completedCount)} فایل آفلاین`
-                : `${likedItems.length} favorites · ${userPlaylists.length} personal playlists · ${completedCount} offline files`}
-            </p>
+      {/* Profile & Simple Google/Gmail Account Card */}
+      <section className="rounded-3xl rs-card p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="flex items-center gap-4 min-w-0">
+            <span className="w-16 h-16 rounded-full bg-[#E5F8F3] dark:bg-[#39C9AD]/18 text-[#39C9AD] flex items-center justify-center shrink-0 overflow-hidden border border-[#39C9AD]/25">
+              {user?.photoUrl && !avatarFailed ? (
+                <img
+                  src={user.photoUrl}
+                  alt={user.displayName}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : user ? (
+                <span className="text-xl font-extrabold text-[#28A88F] dark:text-[#54D5BD]">
+                  {user.displayName.charAt(0).toUpperCase()}
+                </span>
+              ) : (
+                <User className="w-8 h-8" />
+              )}
+            </span>
+
+            <div className="space-y-1 min-w-0">
+              {user ? (
+                editingName ? (
+                  <form onSubmit={handleSaveName} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={nameDraft}
+                      maxLength={DISPLAY_NAME_MAX_LENGTH}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      autoFocus
+                      placeholder={isFa ? 'نام نمایشی' : 'Display name'}
+                      className="min-h-[36px] px-3 rounded-full bg-[#F7F8FA] dark:bg-[#161A23] border border-[#39C9AD] text-sm font-bold text-[#22242B] dark:text-zinc-100 focus:outline-none w-44 sm:w-56"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingName}
+                      aria-label={isFa ? 'ذخیره نام' : 'Save name'}
+                      className="w-8 h-8 rounded-full bg-[#39C9AD] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      {savingName ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingName(false)}
+                      aria-label={isFa ? 'انصراف' : 'Cancel'}
+                      className="w-8 h-8 rounded-full bg-[#F7F8FA] dark:bg-zinc-800 text-[#9297A3] flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-xl sm:text-2xl font-extrabold text-[#22242B] dark:text-zinc-50 truncate">
+                      {user.displayName}
+                    </h1>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNameDraft(user.displayName);
+                        setEditingName(true);
+                      }}
+                      aria-label={isFa ? 'ویرایش نام' : 'Edit name'}
+                      className="w-7 h-7 rounded-full bg-[#F7F8FA] dark:bg-zinc-800 text-[#9297A3] hover:text-[#39C9AD] flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )
+              ) : (
+                <h1 className="text-xl sm:text-2xl font-extrabold text-[#22242B] dark:text-zinc-50">
+                  {isFa ? 'حساب کاربری و تنظیمات' : 'Account & Settings'}
+                </h1>
+              )}
+
+              {user ? (
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                  <span dir="ltr" className="font-mono-num font-bold text-[#22242B] dark:text-zinc-200 truncate">
+                    {user.email}
+                  </span>
+                  {user.emailVerified && (
+                    <span className="inline-flex items-center gap-1 text-[#28A88F] dark:text-[#54D5BD] font-bold">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {user.isGmail
+                          ? isFa
+                            ? 'جیمیل شناسایی و تأیید شد'
+                            : 'Gmail verified'
+                          : isFa
+                          ? 'ایمیل تأیید شد'
+                          : 'Email verified'}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs sm:text-sm text-[#9297A3]">
+                  {isFa
+                    ? 'ورود و ثبت‌نام خودکار با جیمیل — بدون نیاز به رمز عبور.'
+                    : 'One-tap sign in or sign up with Gmail — no password needed.'}
+                </p>
+              )}
+
+              <p className="text-xs text-[#9297A3]">
+                {isFa
+                  ? `${formatPersianCount(likedItems.length)} علاقه‌مندی · ${formatPersianCount(
+                      userPlaylists.length
+                    )} پلی‌لیست شخصی · ${formatPersianCount(completedCount)} فایل آفلاین`
+                  : `${likedItems.length} favorites · ${userPlaylists.length} personal playlists · ${completedCount} offline files`}
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            <PWAInstallButton variant="full" />
           </div>
         </div>
 
-        <div className="shrink-0">
-          <PWAInstallButton variant="full" />
+        {/* Auth Action Bar */}
+        <div className="pt-4 border-t border-[#EEEEF2] dark:border-zinc-800/80 space-y-3">
+          {!authReady ? (
+            <div className="flex items-center gap-2 text-xs text-[#9297A3]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#39C9AD]" />
+              <span>{isFa ? 'در حال بررسی وضعیت حساب...' : 'Checking account...'}</span>
+            </div>
+          ) : user ? (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => void handleGoogleLogin('')}
+                className="min-h-[42px] px-5 rounded-full bg-[#F7F8FA] dark:bg-zinc-800 hover:bg-[#E5F8F3] dark:hover:bg-[#39C9AD]/18 text-[#22242B] dark:text-zinc-100 text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Mail className="w-4 h-4 text-[#39C9AD]" />
+                <span>{isFa ? 'تغییر حساب جیمیل' : 'Switch Google account'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void signOutUser()}
+                className="min-h-[42px] px-5 rounded-full bg-[#F7F8FA] dark:bg-zinc-800 hover:bg-red-50 dark:hover:bg-red-500/15 hover:text-red-500 text-[#9297A3] text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{isFa ? 'خروج از حساب' : 'Sign out'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <Mail
+                    className={`w-4 h-4 text-[#9297A3] absolute top-1/2 -translate-y-1/2 pointer-events-none ${
+                      isFa ? 'right-4' : 'left-4'
+                    }`}
+                  />
+                  <input
+                    type="email"
+                    dir="ltr"
+                    autoComplete="email"
+                    value={emailInput}
+                    onChange={(e) => {
+                      setEmailInput(e.target.value);
+                      if (authError) clearAuthError();
+                    }}
+                    placeholder="you@gmail.com"
+                    aria-label={isFa ? 'آدرس جیمیل (اختیاری)' : 'Gmail address (optional)'}
+                    className={`w-full min-h-[44px] rounded-full bg-[#F7F8FA] dark:bg-[#161A23] border border-[#EEEEF2] dark:border-zinc-800 text-sm text-[#22242B] dark:text-zinc-100 placeholder:text-[#9297A3] focus:outline-none focus:border-[#39C9AD] transition-colors ${
+                      isFa ? 'pr-11 pl-4' : 'pl-11 pr-4'
+                    }`}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void handleGoogleLogin()}
+                  className="min-h-[44px] px-6 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] disabled:opacity-65 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer shrink-0"
+                >
+                  {signingIn ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <span className="w-5 h-5 rounded-full bg-white flex items-center justify-center shrink-0">
+                      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                        />
+                      </svg>
+                    </span>
+                  )}
+                  <span>
+                    {inputIsGmail
+                      ? isFa
+                        ? 'ادامه با این جیمیل'
+                        : 'Continue with this Gmail'
+                      : isFa
+                      ? 'ورود / ثبت‌نام با جیمیل'
+                      : 'Sign in / Sign up with Gmail'}
+                  </span>
+                </button>
+              </div>
+
+              {normalizedInput.length > 0 && (
+                <p
+                  className={`text-xs font-bold flex items-center gap-1.5 ${
+                    inputIsGmail
+                      ? 'text-[#28A88F] dark:text-[#54D5BD]'
+                      : inputIsValidEmail
+                      ? 'text-[#8171D9]'
+                      : 'text-[#9297A3]'
+                  }`}
+                >
+                  {inputIsGmail ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isFa
+                          ? 'آدرس جیمیل شناسایی شد — با زدن دکمه مستقیماً همان حساب باز می‌شود.'
+                          : 'Gmail detected — clicking continue will pre-select this account.'}
+                      </span>
+                    </>
+                  ) : inputIsValidEmail ? (
+                    <span>
+                      {isFa
+                        ? 'ایمیل معتبر است؛ می‌توانید با حساب گوگل خود وارد شوید.'
+                        : 'Valid email — continue with your Google account.'}
+                    </span>
+                  ) : (
+                    <span>
+                      {isFa
+                        ? 'وارد کردن آدرس اختیاری است؛ می‌توانید مستقیم دکمه ورود با جیمیل را بزنید.'
+                        : 'Optional — or tap the Gmail button directly to choose your account.'}
+                    </span>
+                  )}
+                </p>
+              )}
+
+              {authError && (
+                <p className="text-xs font-bold text-red-500">{authError}</p>
+              )}
+            </div>
+          )}
         </div>
       </section>
 

@@ -1,5 +1,6 @@
 package com.radiosali.app.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,13 +17,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.radiosali.app.R
 import com.radiosali.app.domain.model.AppTab
 import com.radiosali.app.domain.model.PlayableKind
 import com.radiosali.app.playback.PlayerUiState
@@ -167,15 +169,15 @@ fun PersistentMiniPlayer(
 private data class NavTabItem(
     val tab: AppTab,
     val label: String,
-    val icon: ImageVector
+    @DrawableRes val iconRes: Int
 )
 
 private val NAV_ITEMS = listOf(
-    NavTabItem(AppTab.HOME, "خانه", Icons.Rounded.Home),
-    NavTabItem(AppTab.EXPLORE, "کشف", Icons.Rounded.Explore),
-    NavTabItem(AppTab.LIVE, "رادیو", Icons.Rounded.Radio),
-    NavTabItem(AppTab.LIBRARY, "کتابخانه", Icons.Rounded.LibraryMusic),
-    NavTabItem(AppTab.PROFILE, "پروفایل", Icons.Rounded.Person)
+    NavTabItem(AppTab.HOME, "خانه", R.drawable.ic_nav_home),
+    NavTabItem(AppTab.EXPLORE, "کشف", R.drawable.ic_nav_compass),
+    NavTabItem(AppTab.LIVE, "رادیو", R.drawable.ic_nav_radio),
+    NavTabItem(AppTab.LIBRARY, "کتابخانه", R.drawable.ic_nav_library),
+    NavTabItem(AppTab.PROFILE, "پروفایل", R.drawable.ic_nav_user)
 )
 
 @Composable
@@ -220,11 +222,10 @@ fun FloatingBottomNav(
                         .fillMaxHeight()
                         .padding(vertical = 4.dp, horizontal = 2.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) palette.mintSoftBg else Color.Transparent)
                         .clickable { onSelect(entry.tab) }
                 ) {
                     Icon(
-                        imageVector = entry.icon,
+                        painter = painterResource(id = entry.iconRes),
                         contentDescription = entry.label,
                         tint = if (active) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
@@ -233,8 +234,8 @@ fun FloatingBottomNav(
                     Text(
                         text = entry.label,
                         fontSize = 10.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) palette.mintText else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }

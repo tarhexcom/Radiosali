@@ -1,5 +1,7 @@
 package com.radiosali.app.data.remote
 
+import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 import com.radiosali.app.domain.model.*
 import okhttp3.ResponseBody
@@ -11,6 +13,26 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 data class DataWrapper<T>(val data: T)
+
+/**
+ * Safely parses API detail responses that may arrive either unwrapped ({ "id": ... })
+ * or wrapped ({ "data": { "id": ... } }), matching web src/services/radioApi.ts.
+ */
+object ApiResponseParser {
+    private val gson = Gson()
+
+    fun <T> parseWrappedOrRaw(body: String, clazz: Class<T>): T {
+        val root = gson.fromJson(body, JsonObject::class.java)
+            ?: throw IllegalStateException("پاسخ سرور خالی است.")
+        val target = if (root.has("data") && root.get("data")?.isJsonObject == true) {
+            root.getAsJsonObject("data")
+        } else {
+            root
+        }
+        return gson.fromJson(target, clazz)
+            ?: throw IllegalStateException("ساختار اطلاعات دریافتی نامعتبر است.")
+    }
+}
 
 data class PaginatedResponse<T>(
     val data: List<T> = emptyList(),
@@ -171,7 +193,7 @@ interface RadiosaliApi {
     ): PaginatedResponse<RadioPodcast>
 
     @GET("podcasts/{slug}")
-    suspend fun getPodcastDetail(@Path("slug") slug: String): DataWrapper<RadioPodcastDetail>
+    suspend fun getPodcastDetailRaw(@Path("slug") slug: String): Response<ResponseBody>
 
     @GET("audiobooks")
     suspend fun getAudiobooksPage(
@@ -180,7 +202,7 @@ interface RadiosaliApi {
     ): PaginatedResponse<RadioAudiobook>
 
     @GET("audiobooks/{slug}")
-    suspend fun getAudiobookDetail(@Path("slug") slug: String): DataWrapper<RadioAudiobookDetail>
+    suspend fun getAudiobookDetailRaw(@Path("slug") slug: String): Response<ResponseBody>
 
     @GET("search")
     suspend fun search(@Query("q") query: String): DataWrapper<SearchResults>

@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.radiosali.app.auth.RadiosaliAuthManager
 import com.radiosali.app.billing.BazaarBillingManager
 import com.radiosali.app.data.local.CatalogCache
 import com.radiosali.app.data.local.LastSessionStore
@@ -28,6 +29,8 @@ class RadiosaliApplication : Application(), ImageLoaderFactory {
         private set
     lateinit var billingManager: BazaarBillingManager
         private set
+    lateinit var authManager: RadiosaliAuthManager
+        private set
     lateinit var downloadManager: DownloadManager
         private set
     lateinit var playerController: PlayerController
@@ -41,6 +44,7 @@ class RadiosaliApplication : Application(), ImageLoaderFactory {
         resumeStore = ResumeProgressStore(this)
         lastSessionStore = LastSessionStore(this)
         billingManager = BazaarBillingManager(this, preferences)
+        authManager = RadiosaliAuthManager(this, preferences)
         downloadManager = DownloadManager(this, database.libraryDao())
         playerController = PlayerController(
             this,

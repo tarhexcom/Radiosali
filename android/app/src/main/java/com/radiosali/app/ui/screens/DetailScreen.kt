@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.radiosali.app.data.remote.ApiResponseParser
 import com.radiosali.app.data.remote.LiveChannelParser
 import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.data.remote.toPlayable
@@ -40,7 +41,10 @@ import com.radiosali.app.ui.components.RsCard
 import com.radiosali.app.ui.components.TrackRow
 import com.radiosali.app.ui.theme.RadiosaliColors
 import com.radiosali.app.ui.theme.radiosali
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.clickable
 
 @Composable
@@ -141,20 +145,52 @@ fun DetailScreen(
                     items = data.tracks.map { it.toPlayable() }
                 }
                 is DetailRoute.Podcast -> {
-                    val data = api.getPodcastDetail(route.slug).data
-                    title = data.title
+                    val response = api.getPodcastDetailRaw(route.slug)
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("خطا در دریافت پادکست (${response.code()})")
+                    }
+                    val raw = withContext(Dispatchers.IO) { response.body()?.string().orEmpty() }
+                    val data = ApiResponseParser.parseWrappedOrRaw(raw, RadioPodcastDetail::class.java)
+                    title = data.title.ifBlank { route.title }
                     description = data.description
                     coverUrl = data.coverUrl ?: data.image
-                    val summary = RadioPodcast(data.id, data.slug, data.title, data.description, data.coverUrl, data.image, data.authorName)
-                    items = data.episodes.map { it.toPlayable(summary) }
+                    val summary = RadioPodcast(
+                        id = data.id,
+                        slug = data.slug.ifBlank { route.slug },
+                        title = title,
+                        description = data.description,
+                        coverUrl = data.coverUrl,
+                        image = data.image,
+                        authorName = data.authorName,
+                        episodeCount = data.episodeCount
+                    )
+                    items = data.episodes.orEmpty()
+                        .filter { it.url.isNotBlank() || !it.directUrl.isNullOrBlank() }
+                        .map { it.toPlayable(summary) }
                 }
                 is DetailRoute.Audiobook -> {
-                    val data = api.getAudiobookDetail(route.slug).data
-                    title = data.title
+                    val response = api.getAudiobookDetailRaw(route.slug)
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("خطا در دریافت کتاب صوتی (${response.code()})")
+                    }
+                    val raw = withContext(Dispatchers.IO) { response.body()?.string().orEmpty() }
+                    val data = ApiResponseParser.parseWrappedOrRaw(raw, RadioAudiobookDetail::class.java)
+                    title = data.title.ifBlank { route.title }
                     description = data.description
                     coverUrl = data.coverUrl ?: data.image
-                    val summary = RadioAudiobook(data.id, data.slug, data.title, data.description, data.coverUrl, data.image, data.authorName)
-                    items = data.chapters.map { it.toPlayable(summary) }
+                    val summary = RadioAudiobook(
+                        id = data.id,
+                        slug = data.slug.ifBlank { route.slug },
+                        title = title,
+                        description = data.description,
+                        coverUrl = data.coverUrl,
+                        image = data.image,
+                        authorName = data.authorName,
+                        chapterCount = data.chapterCount
+                    )
+                    items = data.chapters.orEmpty()
+                        .filter { it.url.isNotBlank() || !it.directUrl.isNullOrBlank() }
+                        .map { it.toPlayable(summary) }
                 }
                 is DetailRoute.Genre -> {
                     val data = api.getGenreDetail(route.slug).data
@@ -163,6 +199,8 @@ fun DetailScreen(
                     items = data.tracks.map { it.toPlayable() }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = "خطا در بارگذاری اطلاعات"
         } finally {
