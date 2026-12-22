@@ -78,15 +78,19 @@ fun RadiosaliApp(
     val pickerItem by viewModel.playlistPickerItem.collectAsStateWithLifecycle()
 
     val playerState by playerController.state.collectAsStateWithLifecycle()
+    val resumeEntries by playerController.resumeEntries.collectAsStateWithLifecycle()
 
     val likedIds = remember(likedItems) { likedItems.map { it.uid }.toSet() }
     val downloadedIds = remember(downloads) { downloads.filter { it.status == "completed" }.map { it.uid }.toSet() }
     val downloadingIds = remember(downloads) { downloads.filter { it.status == "downloading" }.map { it.uid }.toSet() }
     val currentDetail = detailStack.lastOrNull()
-    var minSplashDone by remember { mutableStateOf(false) }
+    val hasWarmCache = catalog.playlists.isNotEmpty() || catalog.liveChannels.isNotEmpty() || catalog.popularTracks.isNotEmpty()
+    var minSplashDone by remember { mutableStateOf(hasWarmCache) }
     LaunchedEffect(Unit) {
-        delay(850L)
-        minSplashDone = true
+        if (!minSplashDone) {
+            delay(850L)
+            minSplashDone = true
+        }
     }
     val showSplash = catalog.loading || !minSplashDone
 
@@ -176,6 +180,7 @@ fun RadiosaliApp(
                             catalog = catalog,
                             playerState = playerState,
                             recentItems = recentItems,
+                            resumeEntries = resumeEntries,
                             recentPlaylistSlugs = recentPlaylistSlugs,
                             likedIds = likedIds,
                             downloadedIds = downloadedIds,
@@ -205,6 +210,8 @@ fun RadiosaliApp(
                             likedIds = likedIds,
                             downloadedIds = downloadedIds,
                             downloadingIds = downloadingIds,
+                            likedItems = likedItems,
+                            offlineItems = downloads.filter { it.status == "completed" }.map { it.item },
                             onSaveSearch = viewModel::saveSearchTerm,
                             onClearSearchHistory = viewModel::clearSearchHistory,
                             onPlayItem = { item, q -> playerController.playItem(item, q) },
@@ -258,13 +265,19 @@ fun RadiosaliApp(
                             userPlaylists = userPlaylists,
                             playerState = playerState,
                             onPlayItem = { item, q -> playerController.playItem(item, q) },
+                            onPlayShuffled = playerController::playShuffled,
                             onTogglePlay = playerController::togglePlay,
                             onToggleLike = viewModel::toggleLike,
                             onDownload = downloadManager::download,
                             onRemoveDownload = downloadManager::remove,
+                            onClearDownloads = downloadManager::clearAll,
+                            onClearRecent = viewModel::clearRecent,
                             onAddPlaylist = viewModel::setPlaylistPickerItem,
                             onCreatePlaylist = { name -> viewModel.createUserPlaylist(name) },
+                            onRenamePlaylist = viewModel::renameUserPlaylist,
                             onDeletePlaylist = viewModel::deleteUserPlaylist,
+                            onRemoveTrackFromPlaylist = viewModel::removeTrackFromUserPlaylist,
+                            onMoveTrackInPlaylist = viewModel::moveTrackInUserPlaylist,
                             onOpenArtist = viewModel::openArtistByNameOrSlug
                         )
                     }
@@ -277,11 +290,15 @@ fun RadiosaliApp(
                             playlistsCount = userPlaylists.size,
                             downloadsCount = downloadedIds.size,
                             sleepSecondsLeft = playerState.sleepSecondsLeft,
+                            sleepAtEndOfTrack = playerState.sleepAtEndOfTrack,
                             onToggleTheme = viewModel::toggleTheme,
                             onToggleLanguage = viewModel::toggleLanguage,
                             onSetSleepTimer = playerController::setSleepTimer,
+                            onSetSleepAtEndOfTrack = playerController::setSleepAtEndOfTrack,
                             onSaveBannerEndpoint = viewModel::refreshBannerSlots,
-                            onClearDownloads = downloadManager::clearAll
+                            onClearDownloads = downloadManager::clearAll,
+                            onExportBackupJson = viewModel::exportLibraryBackupJson,
+                            onImportBackupJson = viewModel::importLibraryBackupJson
                         )
                     }
                 }
@@ -427,6 +444,11 @@ fun RadiosaliApp(
                 onCycleRepeat = playerController::cycleRepeatMode,
                 onSetPlaybackSpeed = playerController::setPlaybackSpeed,
                 onSetSleepTimer = playerController::setSleepTimer,
+                onSkipBy = playerController::skipBy,
+                onSetSleepAtEndOfTrack = playerController::setSleepAtEndOfTrack,
+                onMoveQueueItem = playerController::moveQueueItem,
+                onRemoveQueueItem = playerController::removeFromQueue,
+                onClearQueue = playerController::clearQueue,
                 onToggleLike = { viewModel.toggleLike(cur) },
                 onDownload = { downloadManager.download(cur) },
                 onAddPlaylist = { viewModel.setPlaylistPickerItem(cur) },

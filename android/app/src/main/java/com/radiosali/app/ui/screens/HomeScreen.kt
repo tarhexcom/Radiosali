@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import coil.compose.AsyncImage
 import com.radiosali.app.data.local.InternationalRadioCatalog
 import com.radiosali.app.data.local.InternationalRadioStation
+import com.radiosali.app.data.local.ResumeEntry
+import com.radiosali.app.data.local.ResumeRules
 import com.radiosali.app.ui.viewmodel.CatalogUiState
 
 private enum class ShortcutTone { MINT, PURPLE, AMBER, SKY }
@@ -77,6 +79,7 @@ fun HomeScreen(
     catalog: CatalogUiState,
     playerState: PlayerUiState,
     recentItems: List<PlayableItem>,
+    resumeEntries: List<ResumeEntry> = emptyList(),
     recentPlaylistSlugs: List<String> = emptyList(),
     likedIds: Set<String>,
     downloadedIds: Set<String>,
@@ -602,6 +605,67 @@ fun HomeScreen(
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2b. Continue Listening Shelf (Saved Podcast & Audiobook Resume Positions)
+        if (resumeEntries.isNotEmpty()) {
+            item {
+                val resumePlayables = remember(resumeEntries) { resumeEntries.map { it.item } }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.PlayCircle, null, tint = RadiosaliColors.MintPrimary, modifier = Modifier.size(19.dp))
+                            Text("ادامه شنیدن", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        ActionLink("پادکست و کتاب") { onNavigateTab(AppTab.SPOKEN) }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
+                        items(resumeEntries.take(10), key = { "resume-${it.uid}" }) { entry ->
+                            val isActive = playerState.currentItem?.uid == entry.uid
+                            val progress = if (entry.durationSeconds > 0.0) {
+                                (entry.positionSeconds / entry.durationSeconds).toFloat().coerceIn(0.04f, 1f)
+                            } else 0f
+                            val subtitle = ResumeRules.formatRemainingLabel(entry.positionSeconds, entry.durationSeconds)
+                            Column(
+                                modifier = Modifier.width(CardMetrics.MediaRailWidth),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                MediaSquareCard(
+                                    imageUrl = entry.item.coverUrl,
+                                    title = entry.item.title,
+                                    subtitle = subtitle,
+                                    isActive = isActive,
+                                    isPlaying = isActive && playerState.isPlaying,
+                                    showPlayButton = true,
+                                    onClick = { if (isActive) onTogglePlay() else onPlayItem(entry.item, resumePlayables) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (progress > 0f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth(progress)
+                                                .clip(CircleShape)
+                                                .background(RadiosaliColors.MintPrimary)
+                                        )
                                     }
                                 }
                             }

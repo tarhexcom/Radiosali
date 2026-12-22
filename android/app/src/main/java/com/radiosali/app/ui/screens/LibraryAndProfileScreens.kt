@@ -2,6 +2,8 @@ package com.radiosali.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,12 +34,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.radiosali.app.R
 import com.radiosali.app.domain.model.*
+import com.radiosali.app.domain.util.BackupImportSummary
 import com.radiosali.app.domain.util.LyricsParser
 import com.radiosali.app.playback.PlayerUiState
+import com.radiosali.app.ui.components.ArtworkImage
 import com.radiosali.app.ui.components.RsCard
 import com.radiosali.app.ui.components.TrackRow
 import com.radiosali.app.ui.theme.RadiosaliColors
 import com.radiosali.app.ui.theme.radiosali
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LibraryScreen(
@@ -46,21 +54,60 @@ fun LibraryScreen(
     userPlaylists: List<UserPlaylistUi>,
     playerState: PlayerUiState,
     onPlayItem: (PlayableItem, List<PlayableItem>?) -> Unit,
+    onPlayShuffled: (List<PlayableItem>) -> Unit = { items -> if (items.isNotEmpty()) onPlayItem(items.first(), items) },
     onTogglePlay: () -> Unit,
     onToggleLike: (PlayableItem) -> Unit,
     onDownload: (PlayableItem) -> Unit,
     onRemoveDownload: (String) -> Unit,
+    onClearDownloads: () -> Unit = {},
+    onClearRecent: () -> Unit = {},
     onAddPlaylist: (PlayableItem) -> Unit,
     onCreatePlaylist: (String) -> Unit,
+    onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
     onDeletePlaylist: (String) -> Unit,
+    onRemoveTrackFromPlaylist: (String, String) -> Unit = { _, _ -> },
+    onMoveTrackInPlaylist: (String, Int, Int) -> Unit = { _, _, _ -> },
     onOpenArtist: (String, String?) -> Unit
 ) {
     val palette = MaterialTheme.radiosali
     var tab by remember { mutableIntStateOf(0) }
     var newPlaylistName by remember { mutableStateOf("") }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var renamingPlaylistId by remember { mutableStateOf<String?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var offlineQuery by remember { mutableStateOf("") }
+    var likedQuery by remember { mutableStateOf("") }
+    var recentQuery by remember { mutableStateOf("") }
+    var confirmDeletePlId by remember { mutableStateOf<String?>(null) }
+    var confirmClearDownloads by remember { mutableStateOf(false) }
+    var confirmClearRecent by remember { mutableStateOf(false) }
+
     val likedIds = remember(likedItems) { likedItems.map { it.uid }.toSet() }
     val downloadedIds = remember(downloads) { downloads.filter { it.status == "completed" }.map { it.uid }.toSet() }
     val downloadingIds = remember(downloads) { downloads.filter { it.status == "downloading" }.map { it.uid }.toSet() }
+    val failedDownloadsCount = remember(downloads) { downloads.count { it.status == "failed" } }
+
+    val filteredDownloads = remember(downloads, offlineQuery) {
+        val q = offlineQuery.trim().lowercase()
+        if (q.isEmpty()) downloads
+        else downloads.filter { "${it.item.title} ${it.item.artist} ${it.item.subtitle.orEmpty()}".lowercase().contains(q) }
+    }
+    val completedFiltered = remember(filteredDownloads) {
+        filteredDownloads.filter { it.status == "completed" }.map { it.item }
+    }
+    val filteredLiked = remember(likedItems, likedQuery) {
+        val q = likedQuery.trim().lowercase()
+        if (q.isEmpty()) likedItems
+        else likedItems.filter { "${it.title} ${it.artist} ${it.subtitle.orEmpty()}".lowercase().contains(q) }
+    }
+    val filteredRecent = remember(recentItems, recentQuery) {
+        val q = recentQuery.trim().lowercase()
+        if (q.isEmpty()) recentItems
+        else recentItems.filter { "${it.title} ${it.artist} ${it.subtitle.orEmpty()}".lowercase().contains(q) }
+    }
+    val activePlaylist = remember(userPlaylists, selectedPlaylistId) {
+        selectedPlaylistId?.let { id -> userPlaylists.firstOrNull { it.id == id } }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -145,43 +192,158 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    val items = downloads.map { it.item }
-                    val listIsLtr = LyricsParser.isLtrPlayables(items)
-                    itemsIndexed(
-                        items = downloads,
-                        key = { _, dl -> "dl-${dl.uid}" }
-                    ) { _, dl ->
-                        val shape = RoundedCornerShape(18.dp)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(palette.cardBg, shape)
-                                .border(1.dp, palette.cardBorder, shape)
-                                .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                TrackRow(
-                                    item = dl.item,
-                                    isCurrent = playerState.currentItem?.uid == dl.uid,
-                                    isPlaying = playerState.currentItem?.uid == dl.uid && playerState.isPlaying,
-                                    isLiked = dl.uid in likedIds,
-                                    isDownloaded = dl.status == "completed",
-                                    isDownloading = dl.status == "downloading",
-                                    isLtr = listIsLtr,
-                                    onPlayClick = { if (playerState.currentItem?.uid == dl.uid) onTogglePlay() else onPlayItem(dl.item, items) },
-                                    onArtistClick = { onOpenArtist(dl.item.artist, dl.item.artistSlug) },
-                                    onLikeClick = { onToggleLike(dl.item) },
-                                    onDownloadClick = { if (dl.status == "failed") onDownload(dl.item) },
-                                    onAddPlaylistClick = { onAddPlaylist(dl.item) }
+                    item {
+                        RsCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append("${LyricsParser.formatPersianCount(downloadedIds.size)} آماده پخش")
+                                        if (downloadingIds.isNotEmpty()) append(" · ${LyricsParser.formatPersianCount(downloadingIds.size)} در حال دریافت")
+                                        if (failedDownloadsCount > 0) append(" · ${LyricsParser.formatPersianCount(failedDownloadsCount)} ناموفق")
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                OutlinedTextField(
+                                    value = offlineQuery,
+                                    onValueChange = { offlineQuery = it },
+                                    placeholder = { Text("جستجو در دانلودها...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
+                                    trailingIcon = {
+                                        if (offlineQuery.isNotEmpty()) {
+                                            IconButton(onClick = { offlineQuery = "" }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "پاک کردن", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = CircleShape,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = palette.cardBg,
+                                        unfocusedContainerColor = palette.inputBg,
+                                        focusedBorderColor = RadiosaliColors.MintPrimary,
+                                        unfocusedBorderColor = palette.cardBorder,
+                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        cursorColor = RadiosaliColors.MintPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (completedFiltered.isNotEmpty()) {
+                                        Button(
+                                            onClick = { onPlayItem(completedFiltered.first(), completedFiltered) },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(containerColor = RadiosaliColors.MintPrimary, contentColor = Color.White),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("پخش همه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onPlayShuffled(completedFiltered) },
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, palette.cardBorder),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Shuffle, null, tint = palette.purpleText, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("تصادفی", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (confirmClearDownloads) MaterialTheme.colorScheme.error else palette.inputBg,
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                if (confirmClearDownloads) {
+                                                    onClearDownloads()
+                                                    confirmClearDownloads = false
+                                                } else {
+                                                    confirmClearDownloads = true
+                                                }
+                                            }
+                                    ) {
+                                        Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = if (confirmClearDownloads) "تأیید پاک‌سازی" else "پاک‌سازی همه",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (confirmClearDownloads) Color.White else MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            IconButton(onClick = { onRemoveDownload(dl.uid) }) {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = "حذف",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        }
+                    }
+                    if (filteredDownloads.isEmpty()) {
+                        item {
+                            Text(
+                                "موردی در دانلودها با عبارت «$offlineQuery» پیدا نشد.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 20.dp)
+                            )
+                        }
+                    } else {
+                        val items = filteredDownloads.map { it.item }
+                        val listIsLtr = LyricsParser.isLtrPlayables(items)
+                        itemsIndexed(
+                            items = filteredDownloads,
+                            key = { _, dl -> "dl-${dl.uid}" }
+                        ) { _, dl ->
+                            val shape = RoundedCornerShape(18.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(palette.cardBg, shape)
+                                    .border(1.dp, palette.cardBorder, shape)
+                                    .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    TrackRow(
+                                        item = dl.item,
+                                        isCurrent = playerState.currentItem?.uid == dl.uid,
+                                        isPlaying = playerState.currentItem?.uid == dl.uid && playerState.isPlaying,
+                                        isLiked = dl.uid in likedIds,
+                                        isDownloaded = dl.status == "completed",
+                                        isDownloading = dl.status == "downloading",
+                                        isLtr = listIsLtr,
+                                        onPlayClick = { if (playerState.currentItem?.uid == dl.uid) onTogglePlay() else onPlayItem(dl.item, items) },
+                                        onArtistClick = { onOpenArtist(dl.item.artist, dl.item.artistSlug) },
+                                        onLikeClick = { onToggleLike(dl.item) },
+                                        onDownloadClick = { if (dl.status == "failed") onDownload(dl.item) },
+                                        onAddPlaylistClick = { onAddPlaylist(dl.item) }
+                                    )
+                                }
+                                if (dl.status == "failed") {
+                                    IconButton(onClick = { onDownload(dl.item) }) {
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            contentDescription = "تلاش مجدد",
+                                            tint = RadiosaliColors.MintPrimary
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { onRemoveDownload(dl.uid) }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "حذف",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -217,154 +379,433 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    val listIsLtr = LyricsParser.isLtrPlayables(likedItems)
-                    itemsIndexed(
-                        items = likedItems,
-                        key = { _, it -> "liked-${it.uid}" }
-                    ) { _, item ->
-                        val shape = RoundedCornerShape(18.dp)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(palette.cardBg, shape)
-                                .border(1.dp, palette.cardBorder, shape)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            TrackRow(
-                                item = item,
-                                isCurrent = playerState.currentItem?.uid == item.uid,
-                                isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
-                                isLiked = true,
-                                isDownloaded = item.uid in downloadedIds,
-                                isDownloading = item.uid in downloadingIds,
-                                isLtr = listIsLtr,
-                                onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, likedItems) },
-                                onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
-                                onLikeClick = { onToggleLike(item) },
-                                onDownloadClick = { onDownload(item) },
-                                onAddPlaylistClick = { onAddPlaylist(item) }
+                    item {
+                        RsCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = likedQuery,
+                                    onValueChange = { likedQuery = it },
+                                    placeholder = { Text("جستجو در علاقه‌مندی‌ها...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
+                                    trailingIcon = {
+                                        if (likedQuery.isNotEmpty()) {
+                                            IconButton(onClick = { likedQuery = "" }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "پاک کردن", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = CircleShape,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = palette.cardBg,
+                                        unfocusedContainerColor = palette.inputBg,
+                                        focusedBorderColor = RadiosaliColors.MintPrimary,
+                                        unfocusedBorderColor = palette.cardBorder,
+                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        cursorColor = RadiosaliColors.MintPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (filteredLiked.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { onPlayItem(filteredLiked.first(), filteredLiked) },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(containerColor = RadiosaliColors.MintPrimary, contentColor = Color.White),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("پخش همه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onPlayShuffled(filteredLiked) },
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, palette.cardBorder),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Shuffle, null, tint = palette.purpleText, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("تصادفی", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (filteredLiked.isEmpty()) {
+                        item {
+                            Text(
+                                "موردی در علاقه‌مندی‌ها با عبارت «$likedQuery» پیدا نشد.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 20.dp)
                             )
+                        }
+                    } else {
+                        val listIsLtr = LyricsParser.isLtrPlayables(filteredLiked)
+                        itemsIndexed(
+                            items = filteredLiked,
+                            key = { _, it -> "liked-${it.uid}" }
+                        ) { _, item ->
+                            val shape = RoundedCornerShape(18.dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(palette.cardBg, shape)
+                                    .border(1.dp, palette.cardBorder, shape)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                TrackRow(
+                                    item = item,
+                                    isCurrent = playerState.currentItem?.uid == item.uid,
+                                    isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
+                                    isLiked = true,
+                                    isDownloaded = item.uid in downloadedIds,
+                                    isDownloading = item.uid in downloadingIds,
+                                    isLtr = listIsLtr,
+                                    onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, filteredLiked) },
+                                    onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
+                                    onLikeClick = { onToggleLike(item) },
+                                    onDownloadClick = { onDownload(item) },
+                                    onAddPlaylistClick = { onAddPlaylist(item) }
+                                )
+                            }
                         }
                     }
                 }
             }
             2 -> {
-                item {
-                    RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = newPlaylistName,
-                                onValueChange = { newPlaylistName = it },
-                                placeholder = {
-                                    Text(
-                                        "نام پلی‌لیست جدید",
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                singleLine = true,
-                                shape = CircleShape,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = palette.cardBg,
-                                    unfocusedContainerColor = palette.inputBg,
-                                    focusedBorderColor = RadiosaliColors.MintPrimary,
-                                    unfocusedBorderColor = palette.cardBorder,
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    cursorColor = RadiosaliColors.MintPrimary
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = {
-                                    if (newPlaylistName.isNotBlank()) {
-                                        onCreatePlaylist(newPlaylistName)
-                                        newPlaylistName = ""
-                                    }
-                                },
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = RadiosaliColors.MintPrimary,
-                                    contentColor = Color.White
-                                )
-                            ) { Text("ساخت", fontWeight = FontWeight.Bold) }
-                        }
-                    }
-                }
-                if (userPlaylists.isEmpty()) {
+                if (activePlaylist != null) {
                     item {
                         RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "هنوز پلی‌لیست شخصی نساخته‌اید.",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    items(userPlaylists, key = { it.id }) { pl ->
-                        RsCard(
-                            shape = RoundedCornerShape(18.dp),
-                            onClick = { if (pl.items.isNotEmpty()) onPlayItem(pl.items.first(), pl.items) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(palette.mintSoftBg),
-                                        contentAlignment = Alignment.Center
+                                    IconButton(
+                                        onClick = {
+                                            selectedPlaylistId = null
+                                            renamingPlaylistId = null
+                                        },
+                                        modifier = Modifier.size(36.dp)
                                     ) {
-                                        Icon(Icons.Rounded.QueueMusic, null, tint = palette.mintText)
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "بازگشت", tint = MaterialTheme.colorScheme.onSurface)
                                     }
-                                    Column {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            pl.name,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp,
+                                            activePlaylist.name,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 16.sp,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            "${LyricsParser.formatPersianCount(pl.items.size)} قطعه",
+                                            "${LyricsParser.formatPersianCount(activePlaylist.items.size)} قطعه",
                                             fontSize = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                    IconButton(
+                                        onClick = {
+                                            renamingPlaylistId = activePlaylist.id
+                                            renameText = activePlaylist.name
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "تغییر نام", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    }
                                 }
-                                IconButton(onClick = { onDeletePlaylist(pl.id) }) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = "حذف پلی‌لیست",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                if (renamingPlaylistId == activePlaylist.id) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(
+                                            value = renameText,
+                                            onValueChange = { renameText = it },
+                                            singleLine = true,
+                                            shape = CircleShape,
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedContainerColor = palette.cardBg,
+                                                unfocusedContainerColor = palette.inputBg,
+                                                focusedBorderColor = RadiosaliColors.MintPrimary,
+                                                unfocusedBorderColor = palette.cardBorder,
+                                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                                cursorColor = RadiosaliColors.MintPrimary
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Button(
+                                            onClick = {
+                                                if (renameText.isNotBlank()) {
+                                                    onRenamePlaylist(activePlaylist.id, renameText)
+                                                }
+                                                renamingPlaylistId = null
+                                            },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(containerColor = RadiosaliColors.MintPrimary, contentColor = Color.White)
+                                        ) { Text("ثبت", fontWeight = FontWeight.Bold) }
+                                    }
+                                }
+                                if (activePlaylist.items.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { onPlayItem(activePlaylist.items.first(), activePlaylist.items) },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(containerColor = RadiosaliColors.MintPrimary, contentColor = Color.White),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("پخش همه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onPlayShuffled(activePlaylist.items) },
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, palette.cardBorder),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Shuffle, null, tint = palette.purpleText, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("تصادفی", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (activePlaylist.items.isEmpty()) {
+                        item {
+                            RsCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "این پلی‌لیست خالی است. از کنار هر آهنگ آن را اضافه کنید.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = activePlaylist.items,
+                            key = { idx, item -> "pl-${activePlaylist.id}-${item.uid}-$idx" }
+                        ) { idx, item ->
+                            val shape = RoundedCornerShape(16.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(palette.cardBg, shape)
+                                    .border(1.dp, palette.cardBorder, shape)
+                                    .clickable { onPlayItem(item, activePlaylist.items) }
+                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ArtworkImage(item.coverUrl, item.title, Modifier.size(44.dp), RoundedCornerShape(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        item.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = if (playerState.currentItem?.uid == item.uid) palette.mintText else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        item.artist,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (idx > 0) {
+                                        IconButton(
+                                            onClick = { onMoveTrackInPlaylist(activePlaylist.id, idx, idx - 1) },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "بالا", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    if (idx < activePlaylist.items.lastIndex) {
+                                        IconButton(
+                                            onClick = { onMoveTrackInPlaylist(activePlaylist.id, idx, idx + 1) },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "پایین", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveTrackFromPlaylist(activePlaylist.id, item.uid) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = newPlaylistName,
+                                    onValueChange = { newPlaylistName = it },
+                                    placeholder = {
+                                        Text(
+                                            "نام پلی‌لیست جدید",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = CircleShape,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = palette.cardBg,
+                                        unfocusedContainerColor = palette.inputBg,
+                                        focusedBorderColor = RadiosaliColors.MintPrimary,
+                                        unfocusedBorderColor = palette.cardBorder,
+                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        cursorColor = RadiosaliColors.MintPrimary
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        if (newPlaylistName.isNotBlank()) {
+                                            onCreatePlaylist(newPlaylistName)
+                                            newPlaylistName = ""
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RadiosaliColors.MintPrimary,
+                                        contentColor = Color.White
+                                    )
+                                ) { Text("ساخت", fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                    if (userPlaylists.isEmpty()) {
+                        item {
+                            RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "هنوز پلی‌لیست شخصی نساخته‌اید.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(userPlaylists, key = { it.id }) { pl ->
+                            RsCard(
+                                shape = RoundedCornerShape(18.dp),
+                                onClick = { selectedPlaylistId = pl.id },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(palette.mintSoftBg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Rounded.QueueMusic, null, tint = palette.mintText)
+                                        }
+                                        Column {
+                                            Text(
+                                                pl.name,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "${LyricsParser.formatPersianCount(pl.items.size)} قطعه",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (pl.items.isNotEmpty()) {
+                                            IconButton(onClick = { onPlayItem(pl.items.first(), pl.items) }) {
+                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "پخش", tint = RadiosaliColors.MintPrimary)
+                                            }
+                                        }
+                                        if (confirmDeletePlId == pl.id) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        onDeletePlaylist(pl.id)
+                                                        confirmDeletePlId = null
+                                                    }
+                                            ) {
+                                                Text(
+                                                    "تأیید حذف",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        } else {
+                                            IconButton(onClick = { confirmDeletePlId = pl.id }) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "حذف پلی‌لیست",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -391,33 +832,129 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    val listIsLtr = LyricsParser.isLtrPlayables(recentItems)
-                    itemsIndexed(
-                        items = recentItems,
-                        key = { idx, it -> "recent-${it.uid}-$idx" }
-                    ) { _, item ->
-                        val shape = RoundedCornerShape(18.dp)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(palette.cardBg, shape)
-                                .border(1.dp, palette.cardBorder, shape)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            TrackRow(
-                                item = item,
-                                isCurrent = playerState.currentItem?.uid == item.uid,
-                                isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
-                                isLiked = item.uid in likedIds,
-                                isDownloaded = item.uid in downloadedIds,
-                                isDownloading = item.uid in downloadingIds,
-                                isLtr = listIsLtr,
-                                onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, recentItems) },
-                                onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
-                                onLikeClick = { onToggleLike(item) },
-                                onDownloadClick = { onDownload(item) },
-                                onAddPlaylistClick = { onAddPlaylist(item) }
+                    item {
+                        RsCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = recentQuery,
+                                    onValueChange = { recentQuery = it },
+                                    placeholder = { Text("جستجو در پخش‌های اخیر...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
+                                    trailingIcon = {
+                                        if (recentQuery.isNotEmpty()) {
+                                            IconButton(onClick = { recentQuery = "" }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "پاک کردن", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = CircleShape,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = palette.cardBg,
+                                        unfocusedContainerColor = palette.inputBg,
+                                        focusedBorderColor = RadiosaliColors.MintPrimary,
+                                        unfocusedBorderColor = palette.cardBorder,
+                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        cursorColor = RadiosaliColors.MintPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (filteredRecent.isNotEmpty()) {
+                                        Button(
+                                            onClick = { onPlayItem(filteredRecent.first(), filteredRecent) },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(containerColor = RadiosaliColors.MintPrimary, contentColor = Color.White),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("پخش همه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onPlayShuffled(filteredRecent) },
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, palette.cardBorder),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.height(38.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Shuffle, null, tint = palette.purpleText, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("تصادفی", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (confirmClearRecent) MaterialTheme.colorScheme.error else palette.inputBg,
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                if (confirmClearRecent) {
+                                                    onClearRecent()
+                                                    confirmClearRecent = false
+                                                } else {
+                                                    confirmClearRecent = true
+                                                }
+                                            }
+                                    ) {
+                                        Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = if (confirmClearRecent) "تأیید پاک‌سازی" else "پاک‌سازی تاریخچه",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (confirmClearRecent) Color.White else MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (filteredRecent.isEmpty()) {
+                        item {
+                            Text(
+                                "موردی در تاریخچه با عبارت «$recentQuery» پیدا نشد.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 20.dp)
                             )
+                        }
+                    } else {
+                        val listIsLtr = LyricsParser.isLtrPlayables(filteredRecent)
+                        itemsIndexed(
+                            items = filteredRecent,
+                            key = { idx, it -> "recent-${it.uid}-$idx" }
+                        ) { _, item ->
+                            val shape = RoundedCornerShape(18.dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(palette.cardBg, shape)
+                                    .border(1.dp, palette.cardBorder, shape)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                TrackRow(
+                                    item = item,
+                                    isCurrent = playerState.currentItem?.uid == item.uid,
+                                    isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
+                                    isLiked = item.uid in likedIds,
+                                    isDownloaded = item.uid in downloadedIds,
+                                    isDownloading = item.uid in downloadingIds,
+                                    isLtr = listIsLtr,
+                                    onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, filteredRecent) },
+                                    onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
+                                    onLikeClick = { onToggleLike(item) },
+                                    onDownloadClick = { onDownload(item) },
+                                    onAddPlaylistClick = { onAddPlaylist(item) }
+                                )
+                            }
                         }
                     }
                 }
@@ -435,16 +972,85 @@ fun ProfileScreen(
     playlistsCount: Int = 0,
     downloadsCount: Int,
     sleepSecondsLeft: Int? = null,
+    sleepAtEndOfTrack: Boolean = false,
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit = {},
     onSetSleepTimer: (Int?) -> Unit = {},
+    onSetSleepAtEndOfTrack: (Boolean) -> Unit = {},
     onSaveBannerEndpoint: (String) -> Unit,
-    onClearDownloads: () -> Unit
+    onClearDownloads: () -> Unit,
+    onExportBackupJson: () -> String = { "" },
+    onImportBackupJson: suspend (String) -> BackupImportSummary = { BackupImportSummary(0, 0, 0) }
 ) {
     val palette = MaterialTheme.radiosali
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isFa = language == "fa"
     var endpointInput by remember(bannerEndpoint) { mutableStateOf(bannerEndpoint) }
+    var backupStatus by remember { mutableStateOf<String?>(null) }
+    var backupIsError by remember { mutableStateOf(false) }
+    var backupBusy by remember { mutableStateOf(false) }
+    var confirmClearOffline by remember { mutableStateOf(false) }
+
+    LaunchedEffect(downloadsCount) {
+        if (downloadsCount == 0) confirmClearOffline = false
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupBusy = true
+            backupStatus = null
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val payload = onExportBackupJson()
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("دسترسی به مسیر انتخاب‌شده ممکن نیست.")
+                }
+            }
+            result.onSuccess {
+                backupIsError = false
+                backupStatus = if (isFa) "فایل پشتیبان کتابخانه با موفقیت ذخیره شد." else "Library backup saved successfully."
+            }.onFailure { err ->
+                backupIsError = true
+                backupStatus = err.message ?: if (isFa) "خطا در ذخیره فایل پشتیبان." else "Failed to save backup file."
+            }
+            backupBusy = false
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupBusy = true
+            backupStatus = null
+            val result = runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("امکان خواندن فایل انتخاب‌شده وجود ندارد.")
+                }
+                onImportBackupJson(raw)
+            }
+            result.onSuccess { summary ->
+                backupIsError = false
+                backupStatus = if (isFa) {
+                    "بازیابی انجام شد: ${LyricsParser.formatPersianCount(summary.likedAdded)} علاقه‌مندی، ${LyricsParser.formatPersianCount(summary.playlistsAdded)} پلی‌لیست و ${LyricsParser.formatPersianCount(summary.recentAdded)} مورد اخیر اضافه شد."
+                } else {
+                    "Restored: ${summary.likedAdded} likes, ${summary.playlistsAdded} playlists, ${summary.recentAdded} recent items."
+                }
+            }.onFailure { err ->
+                backupIsError = true
+                backupStatus = err.message ?: if (isFa) "فایل پشتیبان نامعتبر است." else "Invalid backup file."
+            }
+            backupBusy = false
+        }
+    }
 
     val sleepOptions = listOf(
         null to if (isFa) "خاموش" else "Off",
@@ -674,7 +1280,14 @@ fun ProfileScreen(
                                 )
                             }
                         }
-                        if (sleepSecondsLeft != null) {
+                        if (sleepAtEndOfTrack) {
+                            Text(
+                                text = if (isFa) "پایان قطعه" else "End of track",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.purpleText
+                            )
+                        } else if (sleepSecondsLeft != null) {
                             Text(
                                 text = LyricsParser.formatDuration(sleepSecondsLeft),
                                 fontSize = 12.sp,
@@ -688,7 +1301,7 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         sleepOptions.forEach { (minutes, label) ->
-                            val isActive = (minutes == null && sleepSecondsLeft == null)
+                            val isActive = (minutes == null && sleepSecondsLeft == null && !sleepAtEndOfTrack)
                             Surface(
                                 shape = CircleShape,
                                 color = if (isActive) palette.mintSoftBg else palette.inputBg,
@@ -712,6 +1325,28 @@ fun ProfileScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (sleepAtEndOfTrack) palette.purpleSoftBg else palette.inputBg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (sleepAtEndOfTrack) palette.purpleText.copy(alpha = 0.45f) else palette.cardBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onSetSleepAtEndOfTrack(!sleepAtEndOfTrack) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (isFa) "توقف پس از پایان این قطعه" else "Stop at end of current track",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sleepAtEndOfTrack) palette.purpleText else MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -825,33 +1460,183 @@ fun ProfileScreen(
                             )
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = palette.inputBg,
-                        border = BorderStroke(1.dp, palette.cardBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = downloadsCount > 0) { onClearDownloads() }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxSize()
+                        Surface(
+                            shape = CircleShape,
+                            color = if (confirmClearOffline && downloadsCount > 0) MaterialTheme.colorScheme.error else palette.inputBg,
+                            border = BorderStroke(
+                                1.dp,
+                                if (confirmClearOffline && downloadsCount > 0) MaterialTheme.colorScheme.error else palette.cardBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = downloadsCount > 0) {
+                                    if (confirmClearOffline) {
+                                        onClearDownloads()
+                                        confirmClearOffline = false
+                                    } else {
+                                        confirmClearOffline = true
+                                    }
+                                }
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                val activeTint = if (downloadsCount > 0) {
+                                    if (confirmClearOffline) Color.White else MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                }
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = activeTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (confirmClearOffline && downloadsCount > 0) {
+                                        if (isFa) "تأیید پاک‌سازی همه فایل‌ها" else "Confirm Clear All"
+                                    } else {
+                                        if (isFa) "پاک‌سازی حافظه آفلاین" else "Clear Offline Cache"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = activeTint
+                                )
+                            }
+                        }
+                        if (confirmClearOffline && downloadsCount > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = palette.inputBg,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable { confirmClearOffline = false }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = if (isFa) "انصراف" else "Cancel",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6.5. Portable Library Backup & Restore Card
+        item {
+            RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.mintSoftBg),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Rounded.DeleteOutline,
+                                Icons.Rounded.Download,
                                 contentDescription = null,
-                                tint = if (downloadsCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier.size(18.dp)
+                                tint = palette.mintText,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isFa) "پاک‌سازی حافظه آفلاین" else "Clear Offline Cache",
+                                text = if (isFa) "پشتیبان‌گیری و بازیابی کتابخانه" else "Library Backup & Restore",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (isFa) {
+                                    "خروجی و ورودی فایل JSON برای جابه‌جایی علاقه‌مندی‌ها و پلی‌لیست‌ها بین وب و اندروید."
+                                } else {
+                                    "Export or import a JSON file to move favorites and playlists between web and Android."
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { exportBackupLauncher.launch("radiosali-library-backup.json") },
+                            enabled = !backupBusy,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RadiosaliColors.MintPrimary,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.weight(1f).height(42.dp)
+                        ) {
+                            Text(
+                                text = if (isFa) "ذخیره پشتیبان" else "Export JSON",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (downloadsCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            enabled = !backupBusy,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, palette.cardBorder),
+                            modifier = Modifier.weight(1f).height(42.dp)
+                        ) {
+                            Text(
+                                text = if (isFa) "بازیابی فایل" else "Import JSON",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (!backupStatus.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (backupIsError) MaterialTheme.colorScheme.error.copy(alpha = 0.12f) else palette.mintSoftBg,
+                            border = BorderStroke(
+                                1.dp,
+                                if (backupIsError) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else RadiosaliColors.MintPrimary.copy(alpha = 0.30f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = backupStatus!!,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (backupIsError) MaterialTheme.colorScheme.error else palette.mintText,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                             )
                         }
                     }

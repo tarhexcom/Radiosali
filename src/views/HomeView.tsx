@@ -172,6 +172,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     currentItem,
     isPlaying,
     recentItems,
+    resumeItems,
     recentPlaylistSlugs,
     playItem,
     playLiveChannel,
@@ -703,6 +704,76 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </div>
                   </div>
                 </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Continue Listening Shelf (Saved Podcast & Audiobook Resume Positions) */}
+      {resumeItems.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <Play className="w-5 h-5 text-[#39C9AD] fill-[#39C9AD] shrink-0" />
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
+                {isFa ? 'ادامه شنیدن' : 'Continue Listening'}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('spoken')}
+              className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>{isFa ? 'پادکست و کتاب' : 'Podcasts & Books'}</span>
+              <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+            </button>
+          </div>
+
+          <div className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar">
+            {resumeItems.slice(0, 10).map((entry) => {
+              const active = currentItem?.uid === entry.uid;
+              const pct =
+                entry.duration > 0
+                  ? Math.min(100, Math.max(4, Math.round((entry.position / entry.duration) * 100)))
+                  : 0;
+              const remMin =
+                entry.duration > 0
+                  ? Math.max(1, Math.ceil((entry.duration - entry.position) / 60))
+                  : 0;
+              const subtitle =
+                remMin > 0
+                  ? isFa
+                    ? `${remMin} دقیقه مانده`
+                    : `${remMin}m left`
+                  : entry.item.artist;
+              return (
+                <div key={entry.uid} className={`${MEDIA_RAIL_ITEM_CLASS} flex flex-col gap-1.5`}>
+                  <MediaCard
+                    image={entry.item.coverUrl}
+                    title={entry.item.title}
+                    subtitle={subtitle}
+                    active={active}
+                    isPlaying={active && isPlaying}
+                    showPlayButton
+                    onClick={() =>
+                      active
+                        ? togglePlay()
+                        : playItem(
+                            entry.item,
+                            resumeItems.map((r) => r.item)
+                          )
+                    }
+                  />
+                  {pct > 0 && (
+                    <div className="h-1.5 w-full rounded-full bg-[#EEEEF2] dark:bg-zinc-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#39C9AD]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>

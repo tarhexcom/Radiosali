@@ -32,6 +32,8 @@ import {
   resolveArtistByName,
 } from './services/radioApi';
 import { fetchCentralBannerSlots } from './services/bannerEngine';
+import { loadCatalogCache, saveCatalogCache } from './services/catalogCache';
+import { parseDeepLinkFromSearch } from './utils/shareAndLinks';
 import type {
   AppLanguage,
   AppTab,
@@ -142,28 +144,33 @@ const RadioAppShell: React.FC = () => {
     return 'fa';
   });
 
-  const [loading, setLoading] = useState(true);
-  const [minSplashDone, setMinSplashDone] = useState(false);
+  const initialCache = React.useMemo(() => loadCatalogCache(), []);
+  const [loading, setLoading] = useState(!initialCache);
+  const [minSplashDone, setMinSplashDone] = useState(Boolean(initialCache));
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialCache) return;
     const timer = window.setTimeout(() => setMinSplashDone(true), 850);
     return () => window.clearTimeout(timer);
-  }, []);
-  const [liveChannels, setLiveChannels] = useState<RadioChannel[]>([]);
-  const [playlists, setPlaylists] = useState<RadioChannel[]>([]);
-  const [featuredTracks, setFeaturedTracks] = useState<RadioTrack[]>([]);
-  const [recentTracks, setRecentTracks] = useState<RadioTrack[]>([]);
-  const [popularTracks, setPopularTracks] = useState<RadioTrack[]>([]);
-  const [albums, setAlbums] = useState<RadioAlbum[]>([]);
-  const [artists, setArtists] = useState<RadioArtist[]>([]);
-  const [artistsTotal, setArtistsTotal] = useState(8056);
-  const [genres, setGenres] = useState<RadioGenre[]>([]);
-  const [podcasts, setPodcasts] = useState<RadioPodcast[]>([]);
-  const [podcastsTotal, setPodcastsTotal] = useState(178);
-  const [audiobooks, setAudiobooks] = useState<RadioAudiobook[]>([]);
-  const [audiobooksTotal, setAudiobooksTotal] = useState(139);
-  const [bannerSlots, setBannerSlots] = useState<Partial<Record<BannerSlotId, CentralBannerSlot>>>({});
+  }, [initialCache]);
+  const [liveChannels, setLiveChannels] = useState<RadioChannel[]>(initialCache?.liveChannels ?? []);
+  const [playlists, setPlaylists] = useState<RadioChannel[]>(initialCache?.playlists ?? []);
+  const [featuredTracks, setFeaturedTracks] = useState<RadioTrack[]>(initialCache?.featuredTracks ?? []);
+  const [recentTracks, setRecentTracks] = useState<RadioTrack[]>(initialCache?.recentTracks ?? []);
+  const [popularTracks, setPopularTracks] = useState<RadioTrack[]>(initialCache?.popularTracks ?? []);
+  const [albums, setAlbums] = useState<RadioAlbum[]>(initialCache?.albums ?? []);
+  const [artists, setArtists] = useState<RadioArtist[]>(initialCache?.artists ?? []);
+  const [artistsTotal, setArtistsTotal] = useState(initialCache?.artistsTotal || 8056);
+  const [genres, setGenres] = useState<RadioGenre[]>(initialCache?.genres ?? []);
+  const [podcasts, setPodcasts] = useState<RadioPodcast[]>(initialCache?.podcasts ?? []);
+  const [podcastsTotal, setPodcastsTotal] = useState(initialCache?.podcastsTotal || 178);
+  const [audiobooks, setAudiobooks] = useState<RadioAudiobook[]>(initialCache?.audiobooks ?? []);
+  const [audiobooksTotal, setAudiobooksTotal] = useState(initialCache?.audiobooksTotal || 139);
+  const [bannerSlots, setBannerSlots] = useState<Partial<Record<BannerSlotId, CentralBannerSlot>>>(
+    initialCache?.bannerSlots ?? {}
+  );
+  const hasCachedDataRef = React.useRef(Boolean(initialCache));
 
   useEffect(() => {
     const root = document.documentElement;
@@ -195,37 +202,108 @@ const RadioAppShell: React.FC = () => {
   }, [language]);
 
   const loadCatalog = useCallback(async () => {
-    setLoading(true);
+    if (!hasCachedDataRef.current) {
+      setLoading(true);
+    }
     setLoadError(null);
     try {
-      const [live, pls, feat, rec, popular, albs, artPage, gen, podPage, bookPage, slots] =
-        await Promise.all([
-          fetchLiveChannels(),
-          fetchPlaylists(false),
-          fetchFeaturedTracks(15).catch(() => [] as RadioTrack[]),
-          fetchRecentTracks(15).catch(() => [] as RadioTrack[]),
-          fetchPopularTracks(60),
-          fetchAlbums(60),
-          fetchArtistsPage({ page: 1, perPage: 24, sort: 'popular' }),
-          fetchGenres(80),
-          fetchPodcastsPage(1, 16),
-          fetchAudiobooksPage(1, 16),
-          fetchCentralBannerSlots().catch(() => ({} as Record<BannerSlotId, CentralBannerSlot>)),
-        ]);
-      setLiveChannels(live);
-      setPlaylists(pls);
-      setFeaturedTracks(feat);
-      setRecentTracks(rec);
-      setPopularTracks(popular);
-      setAlbums(albs);
-      setArtists(artPage.data);
-      setArtistsTotal(artPage.total || 8056);
-      setGenres(gen);
-      setPodcasts(podPage.data);
-      setPodcastsTotal(podPage.total || podPage.data.length);
-      setAudiobooks(bookPage.data);
-      setAudiobooksTotal(bookPage.total || bookPage.data.length);
-      setBannerSlots(slots);
+      const results = await Promise.allSettled([
+        fetchLiveChannels(),
+        fetchPlaylists(false),
+        fetchFeaturedTracks(15),
+        fetchRecentTracks(15),
+        fetchPopularTracks(60),
+        fetchAlbums(60),
+        fetchArtistsPage({ page: 1, perPage: 24, sort: 'popular' }),
+        fetchGenres(80),
+        fetchPodcastsPage(1, 16),
+        fetchAudiobooksPage(1, 16),
+        fetchCentralBannerSlots(),
+      ]);
+
+      const [
+        liveRes,
+        plsRes,
+        featRes,
+        recRes,
+        popularRes,
+        albsRes,
+        artPageRes,
+        genRes,
+        podPageRes,
+        bookPageRes,
+        slotsRes,
+      ] = results;
+
+      const coreFailed = liveRes.status === 'rejected' && plsRes.status === 'rejected';
+      if (coreFailed && !hasCachedDataRef.current) {
+        const err = liveRes.reason;
+        throw err instanceof Error
+          ? err
+          : new Error('امکان دریافت اطلاعات از radio.salehbazar.com وجود ندارد.');
+      }
+
+      const live = liveRes.status === 'fulfilled' ? liveRes.value : initialCache?.liveChannels ?? [];
+      const pls = plsRes.status === 'fulfilled' ? plsRes.value : initialCache?.playlists ?? [];
+      const feat = featRes.status === 'fulfilled' ? featRes.value : initialCache?.featuredTracks ?? [];
+      const rec = recRes.status === 'fulfilled' ? recRes.value : initialCache?.recentTracks ?? [];
+      const popular = popularRes.status === 'fulfilled' ? popularRes.value : initialCache?.popularTracks ?? [];
+      const albs = albsRes.status === 'fulfilled' ? albsRes.value : initialCache?.albums ?? [];
+      const artPage =
+        artPageRes.status === 'fulfilled'
+          ? artPageRes.value
+          : { data: initialCache?.artists ?? [], total: initialCache?.artistsTotal || 8056 };
+      const gen = genRes.status === 'fulfilled' ? genRes.value : initialCache?.genres ?? [];
+      const podPage =
+        podPageRes.status === 'fulfilled'
+          ? podPageRes.value
+          : { data: initialCache?.podcasts ?? [], total: initialCache?.podcastsTotal || 178 };
+      const bookPage =
+        bookPageRes.status === 'fulfilled'
+          ? bookPageRes.value
+          : { data: initialCache?.audiobooks ?? [], total: initialCache?.audiobooksTotal || 139 };
+      const slots = slotsRes.status === 'fulfilled' ? slotsRes.value : initialCache?.bannerSlots ?? {};
+
+      if (liveRes.status === 'fulfilled') setLiveChannels(live);
+      if (plsRes.status === 'fulfilled') setPlaylists(pls);
+      if (featRes.status === 'fulfilled') setFeaturedTracks(feat);
+      if (recRes.status === 'fulfilled') setRecentTracks(rec);
+      if (popularRes.status === 'fulfilled') setPopularTracks(popular);
+      if (albsRes.status === 'fulfilled') setAlbums(albs);
+      if (artPageRes.status === 'fulfilled') {
+        setArtists(artPage.data);
+        setArtistsTotal(artPage.total || 8056);
+      }
+      if (genRes.status === 'fulfilled') setGenres(gen);
+      if (podPageRes.status === 'fulfilled') {
+        setPodcasts(podPage.data);
+        setPodcastsTotal(podPage.total || podPage.data.length);
+      }
+      if (bookPageRes.status === 'fulfilled') {
+        setAudiobooks(bookPage.data);
+        setAudiobooksTotal(bookPage.total || bookPage.data.length);
+      }
+      if (slotsRes.status === 'fulfilled') setBannerSlots(slots);
+
+      if (liveRes.status === 'fulfilled' || plsRes.status === 'fulfilled') {
+        hasCachedDataRef.current = true;
+        saveCatalogCache({
+          liveChannels: live,
+          playlists: pls,
+          featuredTracks: feat,
+          recentTracks: rec,
+          popularTracks: popular,
+          albums: albs,
+          artists: artPage.data,
+          artistsTotal: artPage.total || 8056,
+          genres: gen,
+          podcasts: podPage.data,
+          podcastsTotal: podPage.total || podPage.data.length,
+          audiobooks: bookPage.data,
+          audiobooksTotal: bookPage.total || bookPage.data.length,
+          bannerSlots: slots,
+        });
+      }
 
       const defaultPolicyChannel =
         pls.find((p) => !p.hub)?.slug || pls[0]?.slug || live[0]?.slug || '';
@@ -233,19 +311,59 @@ const RadioAppShell: React.FC = () => {
         setDefaultPolicySlug(defaultPolicyChannel);
       }
     } catch (err) {
-      setLoadError(
-        err instanceof Error
-          ? err.message
-          : 'امکان دریافت اطلاعات از radio.salehbazar.com وجود ندارد.'
-      );
+      if (!hasCachedDataRef.current) {
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'امکان دریافت اطلاعات از radio.salehbazar.com وجود ندارد.'
+        );
+      }
     } finally {
       setLoading(false);
     }
-  }, [setDefaultPolicySlug]);
+  }, [initialCache, setDefaultPolicySlug]);
 
   useEffect(() => {
     loadCatalog();
   }, [loadCatalog]);
+
+  // Open deep links passed via ?type=playlist|artist|album|podcast|audiobook|genre|live&slug=...
+  const deepLinkAppliedRef = React.useRef(false);
+  useEffect(() => {
+    if (deepLinkAppliedRef.current) return;
+    const target = parseDeepLinkFromSearch(window.location.search);
+    if (!target) return;
+    deepLinkAppliedRef.current = true;
+    if (target.type === 'live') {
+      setActiveTab('live');
+      setDetailStack([]);
+    } else {
+      setDetailStack([
+        {
+          type: target.type,
+          slug: target.slug,
+          title: target.title,
+        },
+      ]);
+    }
+  }, []);
+
+  // Keep browser URL synced with currently open detail page so users can copy & share it directly
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    const active = detailStack[detailStack.length - 1];
+    try {
+      if (active) {
+        const params = new URLSearchParams({ type: active.type, slug: active.slug });
+        if (active.title) params.set('title', active.title);
+        window.history.replaceState(window.history.state, '', `${window.location.pathname}?${params.toString()}`);
+      } else if (window.location.search) {
+        window.history.replaceState(window.history.state, '', window.location.pathname);
+      }
+    } catch {
+      // ignore history restrictions
+    }
+  }, [detailStack]);
 
   const handleSelectTab = (tab: AppTab) => {
     setActiveTab(tab);
@@ -480,9 +598,9 @@ const RadioAppShell: React.FC = () => {
 
       {/* Desktop Sidebar Navigation (adapts to RTL/LTR) */}
       <aside
-        className={`hidden lg:flex fixed top-0 bottom-0 w-64 z-30 flex-col justify-between bg-white dark:bg-[#0F1218] border-[#EEEEF2] dark:border-zinc-800/80 p-5 pb-24 ${
-          isFa ? 'right-0 border-l' : 'left-0 border-r'
-        }`}
+        className={`hidden lg:flex fixed top-0 bottom-0 w-64 z-30 flex-col justify-between bg-white dark:bg-[#0F1218] border-[#EEEEF2] dark:border-zinc-800/80 p-5 ${
+          currentItem ? 'pb-24' : 'pb-5'
+        } ${isFa ? 'right-0 border-l' : 'left-0 border-r'}`}
       >
         <div className="space-y-8">
           <button
@@ -649,7 +767,7 @@ const RadioAppShell: React.FC = () => {
       {/* Mobile Floating Bottom Navigation */}
       <nav
         aria-label={isFa ? 'ناوبری پایین' : 'Bottom navigation'}
-        className="lg:hidden fixed bottom-2 left-3 right-3 z-30 rounded-2xl bg-white/95 dark:bg-[#0F1218]/95 backdrop-blur-xl border border-[#EEEEF2] dark:border-zinc-800 shadow-[0_8px_28px_rgba(34,36,43,0.10)]"
+        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-3 right-3 z-30 rounded-2xl bg-white/95 dark:bg-[#0F1218]/95 backdrop-blur-xl border border-[#EEEEF2] dark:border-zinc-800 shadow-[0_8px_28px_rgba(34,36,43,0.10)]"
       >
         <div className="grid grid-cols-5 h-14 items-center px-1">
           {MOBILE_NAV_ITEMS.map(({ id, labelFa, labelEn, icon: Icon }) => {

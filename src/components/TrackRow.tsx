@@ -5,6 +5,7 @@ import {
   FolderPlus,
   Heart,
   ListPlus,
+  ListStart,
   Loader2,
   MoreVertical,
   Pause,
@@ -38,6 +39,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
     toggleLike,
     isLiked,
     addToQueue,
+    playNext,
     downloadItem,
     cancelDownload,
     getDownloadRecord,
@@ -99,7 +101,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
     e.stopPropagation();
     if (!menuOpen && triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect();
-      setOpenUpward(rect.bottom + 210 > window.innerHeight);
+      setOpenUpward(rect.bottom + 255 > window.innerHeight);
     }
     setMenuOpen((prev) => !prev);
   };
@@ -319,6 +321,19 @@ export const TrackRow: React.FC<TrackRowProps> = ({
                   >
                     <FolderPlus className="w-4 h-4 shrink-0 text-[#9297A3]" />
                     <span className="truncate">افزودن به پلی‌لیست</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      playNext(item);
+                      setMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-semibold text-right text-[#22242B] dark:text-zinc-100 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800/70 transition-colors cursor-pointer"
+                  >
+                    <ListStart className="w-4 h-4 shrink-0 text-[#39C9AD]" />
+                    <span className="truncate">پخش به‌عنوان بعدی</span>
                   </button>
 
                   <button

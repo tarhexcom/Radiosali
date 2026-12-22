@@ -78,4 +78,18 @@ class UserPreferences(private val context: Context) {
             prefs[KEY_PINNED_INTL] = updated.joinToString(",")
         }
     }
+
+    suspend fun mergePinnedIntl(ids: List<String>) {
+        val cleanIncoming = ids.map { it.trim().replace(",", "") }.filter { it.isNotEmpty() }
+        if (cleanIncoming.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_PINNED_INTL]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
+            val merged = (current + cleanIncoming).distinct()
+            prefs[KEY_PINNED_INTL] = merged.joinToString(",")
+        }
+    }
 }

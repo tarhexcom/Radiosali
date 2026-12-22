@@ -13,12 +13,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -27,6 +29,7 @@ import com.radiosali.app.data.remote.LiveChannelParser
 import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.data.remote.toPlayable
 import com.radiosali.app.domain.util.LyricsParser
+import com.radiosali.app.domain.util.ShareAndDeepLinks
 import com.radiosali.app.domain.model.*
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.ui.components.ArtworkImage
@@ -59,6 +62,7 @@ fun DetailScreen(
     onOpenDetail: (DetailRoute) -> Unit
 ) {
     val palette = MaterialTheme.radiosali
+    val context = LocalContext.current
     var loading by remember(route) { mutableStateOf(true) }
     var title by remember(route) { mutableStateOf("") }
     var description by remember(route) { mutableStateOf<String?>(null) }
@@ -179,18 +183,37 @@ fun DetailScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            TextButton(onClick = onBack) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "بازگشت",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "بازگشت",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "بازگشت",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "بازگشت",
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        val (subj, text) = ShareAndDeepLinks.buildDetailShareText(route)
+                        ShareAndDeepLinks.shareText(context, subj, text)
+                    }
+                ) {
+                    Icon(
+                        Icons.Rounded.Share,
+                        contentDescription = "اشتراک‌گذاری",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
 

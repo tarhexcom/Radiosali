@@ -38,6 +38,7 @@ export const PlayerBar: React.FC = () => {
     shuffle,
     repeatMode,
     sleepSecondsLeft,
+    sleepAtEndOfTrack,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -65,10 +66,10 @@ export const PlayerBar: React.FC = () => {
   return (
     <>
       {streamNotice && !errorMessage && (
-        <div className="fixed bottom-[142px] lg:bottom-[92px] left-4 right-4 lg:right-72 z-40 flex items-center justify-between gap-3 rounded-2xl bg-[#22242B]/95 dark:bg-zinc-900/95 border border-[#39C9AD]/40 px-4 py-2.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
+        <div className="fixed bottom-[calc(142px+env(safe-area-inset-bottom))] lg:bottom-[92px] start-4 end-4 lg:start-72 lg:end-4 z-40 flex items-center justify-between gap-3 rounded-2xl bg-[#22242B]/95 dark:bg-zinc-900/95 border border-[#39C9AD]/40 px-4 py-2.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
           <span className="flex items-center gap-2 min-w-0">
             {isReconnecting && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#39C9AD] shrink-0" />}
-            <span className="truncate">{streamNotice}</span>
+            <span dir="auto" className="truncate">{streamNotice}</span>
           </span>
           <button
             type="button"
@@ -82,8 +83,8 @@ export const PlayerBar: React.FC = () => {
       )}
 
       {errorMessage && (
-        <div className="fixed bottom-[142px] lg:bottom-[92px] left-4 right-4 lg:right-72 z-40 flex items-center justify-between gap-3 rounded-2xl bg-red-600 px-4 py-2.5 text-xs font-medium text-white shadow-xl">
-          <span className="min-w-0 truncate">{errorMessage}</span>
+        <div className="fixed bottom-[calc(142px+env(safe-area-inset-bottom))] lg:bottom-[92px] start-4 end-4 lg:start-72 lg:end-4 z-40 flex items-center justify-between gap-3 rounded-2xl bg-red-600 px-4 py-2.5 text-xs font-medium text-white shadow-xl">
+          <span dir="auto" className="min-w-0 truncate">{errorMessage}</span>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -108,7 +109,7 @@ export const PlayerBar: React.FC = () => {
       {/* Mobile Floating Mini Player (strictly LTR, positioned cleanly above floating bottom navigation) */}
       <div
         dir="ltr"
-        className="lg:hidden fixed bottom-[72px] left-3 right-3 z-30 rounded-2xl bg-white/95 dark:bg-[#161A23]/95 backdrop-blur-xl border border-[#EEEEF2] dark:border-zinc-800 shadow-[0_8px_28px_rgba(34,36,43,0.10)] overflow-hidden"
+        className="lg:hidden fixed bottom-[calc(72px+env(safe-area-inset-bottom))] left-3 right-3 z-30 rounded-2xl bg-white/95 dark:bg-[#161A23]/95 backdrop-blur-xl border border-[#EEEEF2] dark:border-zinc-800 shadow-[0_8px_28px_rgba(34,36,43,0.10)] overflow-hidden"
       >
         {!isLive && (
           <div className="h-[2.5px] w-full bg-[#EEEEF2] dark:bg-zinc-800" dir="ltr">
@@ -376,7 +377,7 @@ export const PlayerBar: React.FC = () => {
                   />
                 </span>
               )}
-              <span>
+              <span dir="auto">
                 {isPlaying
                   ? `در حال پخش زنده از ${currentItem.channelName || 'radiosali'}`
                   : 'پخش زنده متوقف شده است'}
@@ -410,7 +411,7 @@ export const PlayerBar: React.FC = () => {
 
         {/* Left Zone (RTL end): Sleep timer, volume, expand */}
         <div className="flex items-center justify-end gap-3 w-[28%]">
-          {sleepSecondsLeft !== null && (
+          {(sleepSecondsLeft !== null || sleepAtEndOfTrack) && (
             <button
               type="button"
               onClick={() => setIsNowPlayingOpen(true)}
@@ -418,7 +419,9 @@ export const PlayerBar: React.FC = () => {
               title="تایمر خواب فعال"
             >
               <Moon className="w-3.5 h-3.5" />
-              <span>{formatDuration(sleepSecondsLeft)}</span>
+              <span dir="auto">
+                {sleepAtEndOfTrack ? 'پایان قطعه' : formatDuration(sleepSecondsLeft || 0)}
+              </span>
             </button>
           )}
 

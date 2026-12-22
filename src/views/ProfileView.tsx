@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  Download,
   ExternalLink,
   Globe,
   HardDrive,
@@ -8,12 +9,18 @@ import {
   Sliders,
   Sun,
   Trash2,
+  Upload,
   User,
 } from 'lucide-react';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { usePlayer } from '../context/PlayerContext';
 import { formatBytes } from '../services/offlineCache';
 import type { AppLanguage } from '../types/radio';
+import {
+  createLibraryBackupPayload,
+  downloadLibraryBackupFile,
+  parseLibraryBackupJson,
+} from '../utils/libraryBackup';
 import { formatDuration, formatPersianCount } from '../utils/lyrics';
 
 interface ProfileViewProps {
@@ -39,14 +46,72 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 }) => {
   const {
     likedItems,
+    recentItems,
+    resumeItems,
     userPlaylists,
     downloads,
     sleepSecondsLeft,
+    sleepAtEndOfTrack,
     setSleepTimer,
+    setSleepAtEndOfTrack,
     clearAllDownloads,
+    importLibraryData,
   } = usePlayer();
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupMessage, setBackupMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmClearCache, setConfirmClearCache] = useState(false);
+
   const isFa = language === 'fa';
+
+  const handleExportBackup = () => {
+    try {
+      const payload = createLibraryBackupPayload({
+        likedItems,
+        userPlaylists,
+        recentItems,
+        resumeItems,
+      });
+      downloadLibraryBackupFile(payload);
+      setBackupMessage({
+        kind: 'ok',
+        text: isFa ? 'فایل پشتیبان کتابخانه ذخیره شد.' : 'Library backup downloaded.',
+      });
+    } catch {
+      setBackupMessage({
+        kind: 'err',
+        text: isFa ? 'خطا در ساخت فایل پشتیبان.' : 'Failed to create backup.',
+      });
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseLibraryBackupJson(text);
+      const summary = importLibraryData(parsed);
+      setBackupMessage({
+        kind: 'ok',
+        text: isFa
+          ? `بازیابی انجام شد: ${formatPersianCount(summary.likedAdded)} علاقه‌مندی و ${formatPersianCount(summary.playlistsAdded)} پلی‌لیست جدید اضافه شد.`
+          : `Imported ${summary.likedAdded} favorites and ${summary.playlistsAdded} playlists.`,
+      });
+    } catch (err) {
+      setBackupMessage({
+        kind: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : isFa
+            ? 'فایل پشتیبان نامعتبر است.'
+            : 'Invalid backup file.',
+      });
+    }
+  };
+
   const completedCount = useMemo(
     () => downloads.filter((d) => d.status === 'completed').length,
     [downloads]
@@ -168,24 +233,45 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </p>
               </div>
             </div>
-            {sleepSecondsLeft !== null && (
-              <span className="text-xs font-mono-num font-bold text-[#39C9AD]">
+            {sleepAtEndOfTrack ? (
+              <span className="text-xs font-bold text-[#8171D9] shrink-0">
+                {isFa ? 'پایان قطعه' : 'End'}
+              </span>
+            ) : sleepSecondsLeft !== null ? (
+              <span className="text-xs font-mono-num font-bold text-[#39C9AD] shrink-0">
                 {formatDuration(sleepSecondsLeft)}
               </span>
-            )}
+            ) : null}
           </div>
 
-          <div className="grid grid-cols-5 gap-1.5">
-            {SLEEP_OPTIONS.map((opt) => (
-              <button
-                key={opt.labelEn}
-                type="button"
-                onClick={() => setSleepTimer(opt.value)}
-                className="min-h-[40px] rounded-full text-[11px] font-bold bg-[#F7F8FA] dark:bg-zinc-800 text-[#22242B] dark:text-zinc-200 hover:bg-[#39C9AD] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {isFa ? opt.labelFa : opt.labelEn}
-              </button>
-            ))}
+          <div className="space-y-2">
+            <div className="grid grid-cols-5 gap-1.5">
+              {SLEEP_OPTIONS.map((opt) => (
+                <button
+                  key={opt.labelEn}
+                  type="button"
+                  onClick={() => setSleepTimer(opt.value)}
+                  className={`min-h-[40px] rounded-full text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    opt.value === null && sleepSecondsLeft === null && !sleepAtEndOfTrack
+                      ? 'bg-[#39C9AD] text-white'
+                      : 'bg-[#F7F8FA] dark:bg-zinc-800 text-[#22242B] dark:text-zinc-200 hover:bg-[#39C9AD] hover:text-white'
+                  }`}
+                >
+                  {isFa ? opt.labelFa : opt.labelEn}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSleepAtEndOfTrack(!sleepAtEndOfTrack)}
+              className={`min-h-[38px] w-full rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                sleepAtEndOfTrack
+                  ? 'bg-[#8171D9] text-white'
+                  : 'bg-[#F0EDFC] dark:bg-[#8171D9]/18 text-[#8171D9] hover:bg-[#8171D9] hover:text-white'
+              }`}
+            >
+              {isFa ? 'توقف پس از پایان این قطعه' : 'Stop after current track'}
+            </button>
           </div>
         </div>
 
@@ -210,12 +296,90 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             type="button"
             disabled={downloads.length === 0}
-            onClick={clearAllDownloads}
-            className="min-h-[44px] w-full rounded-full bg-[#F7F8FA] dark:bg-zinc-800 hover:text-red-500 disabled:opacity-45 text-xs font-bold text-[#22242B] dark:text-zinc-200 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            onClick={() => {
+              if (confirmClearCache) {
+                void clearAllDownloads();
+                setConfirmClearCache(false);
+              } else {
+                setConfirmClearCache(true);
+              }
+            }}
+            className={`min-h-[44px] w-full rounded-full disabled:opacity-45 text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              confirmClearCache
+                ? 'bg-red-500 text-white hover:bg-red-600'
+                : 'bg-[#F7F8FA] dark:bg-zinc-800 hover:text-red-500 text-[#22242B] dark:text-zinc-200'
+            }`}
           >
             <Trash2 className="w-4 h-4" />
-            <span>{isFa ? 'پاک‌سازی حافظه آفلاین' : 'Clear Offline Cache'}</span>
+            <span>
+              {confirmClearCache
+                ? isFa
+                  ? 'تأیید پاک‌سازی همه فایل‌ها'
+                  : 'Confirm Clear All'
+                : isFa
+                ? 'پاک‌سازی حافظه آفلاین'
+                : 'Clear Offline Cache'}
+            </span>
           </button>
+        </div>
+
+        {/* Library Backup & Restore (Cross-platform JSON) */}
+        <div className="md:col-span-2 rounded-3xl rs-card p-5 space-y-4">
+          <div className="flex items-start gap-3">
+            <span className="w-10 h-10 rounded-2xl bg-[#E5F8F3] dark:bg-[#39C9AD]/18 text-[#39C9AD] flex items-center justify-center shrink-0">
+              <Download className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="text-sm font-extrabold text-[#22242B] dark:text-zinc-100">
+                {isFa ? 'پشتیبان‌گیری و بازیابی کتابخانه' : 'Library Backup & Restore'}
+              </h2>
+              <p className="text-xs text-[#9297A3] mt-0.5 leading-relaxed">
+                {isFa
+                  ? 'علاقه‌مندی‌ها، پلی‌لیست‌های شخصی و نقطه توقف پادکست‌ها را به‌صورت فایل JSON ذخیره کنید و بین وب و اندروید منتقل نمایید.'
+                  : 'Export or import your favorites, personal playlists, and podcast progress as JSON across Web and Android.'}
+              </p>
+            </div>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleImportFile}
+            className="hidden"
+          />
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              className="min-h-[42px] px-5 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{isFa ? 'دانلود فایل پشتیبان' : 'Export Backup'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[42px] px-5 rounded-full bg-[#F7F8FA] dark:bg-zinc-800 hover:bg-[#F0EDFC] dark:hover:bg-[#8171D9]/20 text-[#22242B] dark:text-zinc-100 text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Upload className="w-4 h-4 text-[#8171D9]" />
+              <span>{isFa ? 'بازیابی از فایل پشتیبان' : 'Import Backup'}</span>
+            </button>
+          </div>
+
+          {backupMessage && (
+            <p
+              className={`text-xs font-bold ${
+                backupMessage.kind === 'ok'
+                  ? 'text-[#28A88F] dark:text-[#54D5BD]'
+                  : 'text-red-500'
+              }`}
+            >
+              {backupMessage.text}
+            </p>
+          )}
         </div>
       </div>
 

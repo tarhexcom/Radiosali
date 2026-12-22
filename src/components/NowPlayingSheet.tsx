@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -20,6 +23,7 @@ import {
   Repeat1,
   RotateCcw,
   RotateCw,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -29,6 +33,7 @@ import {
 import { usePlayer } from '../context/PlayerContext';
 import { reportAdClick } from '../services/radioApi';
 import { formatDuration, hasTimedLyrics, parseLrcLyrics } from '../utils/lyrics';
+import { buildPlayableSharePayload, shareContent } from '../utils/shareAndLinks';
 import { Artwork } from './Artwork';
 
 type SheetTab = 'player' | 'lyrics' | 'queue';
@@ -56,6 +61,7 @@ export const NowPlayingSheet: React.FC = () => {
     shuffle,
     repeatMode,
     sleepSecondsLeft,
+    sleepAtEndOfTrack,
     isNowPlayingOpen,
     lyricsLoading,
     setIsNowPlayingOpen,
@@ -69,9 +75,12 @@ export const NowPlayingSheet: React.FC = () => {
     toggleShuffle,
     cycleRepeatMode,
     setSleepTimer,
+    setSleepAtEndOfTrack,
     toggleLike,
     isLiked,
     playItem,
+    moveQueueItem,
+    clearQueue,
     removeFromQueue,
     downloadItem,
     getDownloadRecord,
@@ -81,6 +90,7 @@ export const NowPlayingSheet: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SheetTab>('player');
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
   const lyrics = useMemo(() => parseLrcLyrics(currentItem?.lyrics), [currentItem?.lyrics]);
@@ -249,21 +259,44 @@ export const NowPlayingSheet: React.FC = () => {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setShowSleepMenu((s) => !s);
-            setShowSpeedMenu(false);
-          }}
-          aria-label="تایمر خواب"
-          className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
-            sleepSecondsLeft !== null
-              ? 'text-[#8171D9] bg-[#F0EDFC] dark:bg-[#8171D9]/20'
-              : 'text-[#22242B] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'
-          }`}
-        >
-          <Moon className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-1">
+          {!isAd && (
+            <button
+              type="button"
+              onClick={async () => {
+                const payload = buildPlayableSharePayload(currentItem);
+                const res = await shareContent(payload);
+                if (res === 'copied') {
+                  setShareCopied(true);
+                  window.setTimeout(() => setShareCopied(false), 1800);
+                }
+              }}
+              aria-label="اشتراک‌گذاری"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#22242B] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              {shareCopied ? (
+                <Check className="w-5 h-5 text-[#39C9AD]" />
+              ) : (
+                <Share2 className="w-5 h-5" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setShowSleepMenu((s) => !s);
+              setShowSpeedMenu(false);
+            }}
+            aria-label="تایمر خواب"
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
+              sleepSecondsLeft !== null || sleepAtEndOfTrack
+                ? 'text-[#8171D9] bg-[#F0EDFC] dark:bg-[#8171D9]/20'
+                : 'text-[#22242B] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'
+            }`}
+          >
+            <Moon className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       {/* Sleep Timer Popover */}
@@ -274,11 +307,15 @@ export const NowPlayingSheet: React.FC = () => {
               <span className="text-xs font-extrabold text-[#22242B] dark:text-zinc-100">
                 تایمر خواب خودکار
               </span>
-              {sleepSecondsLeft !== null && (
+              {sleepAtEndOfTrack ? (
+                <span className="text-xs font-bold text-[#8171D9]">
+                  توقف پس از پایان قطعه
+                </span>
+              ) : sleepSecondsLeft !== null ? (
                 <span className="text-xs font-mono-num font-bold text-[#8171D9]">
                   باقیمانده: {formatDuration(sleepSecondsLeft)}
                 </span>
-              )}
+              ) : null}
             </div>
             <div className="grid grid-cols-5 gap-1.5">
               {SLEEP_PRESETS.map((preset) => (
@@ -289,12 +326,34 @@ export const NowPlayingSheet: React.FC = () => {
                     setSleepTimer(preset.minutes);
                     setShowSleepMenu(false);
                   }}
-                  className="min-h-[40px] rounded-xl text-xs font-bold bg-[#F7F8FA] dark:bg-zinc-800 text-[#22242B] dark:text-zinc-200 hover:bg-[#8171D9] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  className={`min-h-[40px] rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    preset.minutes === null && sleepSecondsLeft === null && !sleepAtEndOfTrack
+                      ? 'bg-[#8171D9] text-white'
+                      : 'bg-[#F7F8FA] dark:bg-zinc-800 text-[#22242B] dark:text-zinc-200 hover:bg-[#8171D9] hover:text-white'
+                  }`}
                 >
                   {preset.label}
                 </button>
               ))}
             </div>
+            {!isLive && !isAd && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSleepAtEndOfTrack(!sleepAtEndOfTrack);
+                  setShowSleepMenu(false);
+                }}
+                className={`mt-2 w-full min-h-[40px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  sleepAtEndOfTrack
+                    ? 'bg-[#8171D9] text-white'
+                    : 'bg-[#F0EDFC] dark:bg-[#8171D9]/18 text-[#8171D9] hover:bg-[#8171D9] hover:text-white'
+                }`}
+              >
+                {sleepAtEndOfTrack
+                  ? 'لغو توقف پس از پایان این قطعه'
+                  : 'توقف پس از پایان این قطعه'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -718,13 +777,25 @@ export const NowPlayingSheet: React.FC = () => {
 
         {activeTab === 'queue' && (
           <div className="w-full max-w-2xl py-2">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-extrabold text-[#22242B] dark:text-zinc-100">
-                صف پخش ({queue.length})
-              </h3>
-              <span className="text-xs text-[#9297A3] dark:text-zinc-400">
-                برای پخش هر قطعه روی آن کلیک کنید
-              </span>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div>
+                <h3 className="text-base font-extrabold text-[#22242B] dark:text-zinc-100">
+                  صف پخش ({queue.length})
+                </h3>
+                <p className="text-xs text-[#9297A3] dark:text-zinc-400">
+                  ترتیب قطعات را جابه‌جا کنید یا برای پخش لمس نمایید
+                </p>
+              </div>
+              {queue.length > 1 && (
+                <button
+                  type="button"
+                  onClick={clearQueue}
+                  className="min-h-[38px] px-3.5 rounded-full bg-white dark:bg-zinc-800 border border-[#EEEEF2] dark:border-zinc-700 text-xs font-bold text-[#9297A3] hover:text-red-500 inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>پاک‌سازی صف</span>
+                </button>
+              )}
             </div>
 
             {queue.length === 0 ? (
@@ -738,7 +809,7 @@ export const NowPlayingSheet: React.FC = () => {
                   return (
                     <div
                       key={`${item.uid}-${idx}`}
-                      className={`flex items-center gap-3 py-2.5 px-2.5 rounded-xl ${
+                      className={`flex items-center gap-2 py-2.5 px-2.5 rounded-xl ${
                         isCurrent ? 'bg-[#E5F8F3] dark:bg-[#39C9AD]/12' : ''
                       }`}
                     >
@@ -770,21 +841,45 @@ export const NowPlayingSheet: React.FC = () => {
                       </button>
 
                       {item.durationSeconds ? (
-                        <span className="text-xs font-mono-num text-[#9297A3] shrink-0">
+                        <span className="hidden sm:inline text-xs font-mono-num text-[#9297A3] shrink-0">
                           {formatDuration(item.durationSeconds)}
                         </span>
                       ) : null}
 
-                      {!isCurrent && (
-                        <button
-                          type="button"
-                          onClick={() => removeFromQueue(idx)}
-                          aria-label="حذف از صف"
-                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-red-500 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {queue.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveQueueItem(idx, idx - 1)}
+                              aria-label="انتقال به بالا"
+                              className="min-h-[36px] min-w-[34px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#22242B] dark:hover:text-zinc-100 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowUp className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === queue.length - 1}
+                              onClick={() => moveQueueItem(idx, idx + 1)}
+                              aria-label="انتقال به پایین"
+                              className="min-h-[36px] min-w-[34px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-[#22242B] dark:hover:text-zinc-100 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowDown className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                        {!isCurrent && (
+                          <button
+                            type="button"
+                            onClick={() => removeFromQueue(idx)}
+                            aria-label="حذف از صف"
+                            className="min-h-[36px] min-w-[34px] flex items-center justify-center rounded-lg text-[#9297A3] hover:text-red-500 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}

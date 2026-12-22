@@ -50,6 +50,8 @@ fun ExploreScreen(
     likedIds: Set<String>,
     downloadedIds: Set<String>,
     downloadingIds: Set<String>,
+    likedItems: List<PlayableItem> = emptyList(),
+    offlineItems: List<PlayableItem> = emptyList(),
     onSaveSearch: (String) -> Unit,
     onClearSearchHistory: () -> Unit,
     onPlayItem: (PlayableItem, List<PlayableItem>?) -> Unit,
@@ -64,6 +66,8 @@ fun ExploreScreen(
     var section by remember(initialSection) { mutableStateOf(initialSection) }
     var searchQuery by remember(initialQuery) { mutableStateOf(initialQuery) }
     var searchResults by remember { mutableStateOf<SearchResults?>(null) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchRetryNonce by remember { mutableIntStateOf(0) }
     var searching by remember { mutableStateOf(false) }
 
     var playlistFilter by remember { mutableStateOf("all") } // all | parents | children
@@ -74,21 +78,34 @@ fun ExploreScreen(
     var artistsHasMore by remember { mutableStateOf(true) }
     var artistsLoading by remember { mutableStateOf(false) }
 
-    LaunchedEffect(section, searchQuery) {
+    val offlineMatches = remember(searchQuery, offlineItems, likedItems) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) emptyList()
+        else (offlineItems + likedItems)
+            .distinctBy { it.uid }
+            .filter { "${it.title} ${it.artist} ${it.subtitle.orEmpty()}".lowercase().contains(q) }
+    }
+
+    LaunchedEffect(section, searchQuery, searchRetryNonce) {
         if (section != ExploreSection.SEARCH) return@LaunchedEffect
         val q = searchQuery.trim()
         if (q.isEmpty()) {
             searchResults = null
+            searchError = null
             searching = false
             return@LaunchedEffect
         }
         searching = true
+        searchError = null
         delay(280L)
         try {
             searchResults = NetworkModule.api.search(q).data
             onSaveSearch(q)
-        } catch (_: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
             searchResults = null
+            searchError = "خطا در ارتباط با سرور جستجو. اتصال اینترنت خود را بررسی کنید."
         } finally {
             searching = false
         }
@@ -275,8 +292,98 @@ fun ExploreScreen(
                             CircularProgressIndicator(color = RadiosaliColors.MintPrimary)
                         }
                     }
-                } else if (searchResults != null) {
-                    val res = searchResults!!
+                } else if (searchQuery.trim().isNotEmpty() && (searchError != null || searchResults != null || offlineMatches.isNotEmpty())) {
+                    if (offlineMatches.isNotEmpty()) {
+                        val listIsLtr = LyricsParser.isLtrPlayables(offlineMatches)
+                        item {
+                            Text(
+                                "در کتابخانه و دانلودهای شما (${LyricsParser.formatPersianCount(offlineMatches.size)})",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp,
+                                color = palette.mintText
+                            )
+                        }
+                        items(offlineMatches, key = { "off-${it.uid}" }) { item ->
+                            TrackRow(
+                                item = item,
+                                isCurrent = playerState.currentItem?.uid == item.uid,
+                                isPlaying = playerState.currentItem?.uid == item.uid && playerState.isPlaying,
+                                isLiked = item.uid in likedIds,
+                                isDownloaded = item.uid in downloadedIds,
+                                isDownloading = item.uid in downloadingIds,
+                                isLtr = listIsLtr,
+                                onPlayClick = { if (playerState.currentItem?.uid == item.uid) onTogglePlay() else onPlayItem(item, offlineMatches) },
+                                onArtistClick = { onOpenArtist(item.artist, item.artistSlug) },
+                                onLikeClick = { onToggleLike(item) },
+                                onDownloadClick = { onDownload(item) },
+                                onAddPlaylistClick = { onAddPlaylist(item) }
+                            )
+                        }
+                    }
+                    if (searchError != null) {
+                        item {
+                            RsCard(
+                                shape = RoundedCornerShape(18.dp),
+                                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = searchError!!,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = { searchRetryNonce++ },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = RadiosaliColors.MintPrimary,
+                                            contentColor = Color.White
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.height(36.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("تلاش مجدد", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val res = searchResults ?: SearchResults()
+                    val hasAnyRemote = res.artists.isNotEmpty() || res.tracks.isNotEmpty() || res.podcasts.isNotEmpty() || res.audiobooks.isNotEmpty()
+                    if (searchError == null && !hasAnyRemote && offlineMatches.isEmpty()) {
+                        item {
+                            RsCard(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        "نتیجه‌ای برای «${searchQuery.trim()}» پیدا نشد.",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        "عبارت دیگری را امتحان کنید یا از دسته‌بندی‌ها مرور کنید.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                     // Priority 1: Artists FIRST
                     if (res.artists.isNotEmpty()) {
                         item {

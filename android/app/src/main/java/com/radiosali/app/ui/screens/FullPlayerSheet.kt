@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.radiosali.app.domain.model.PlayableItem
 import com.radiosali.app.domain.model.PlayableKind
 import com.radiosali.app.domain.util.LyricsParser
+import com.radiosali.app.domain.util.ShareAndDeepLinks
 import com.radiosali.app.playback.PlayerUiState
 import com.radiosali.app.playback.RepeatModeState
 import com.radiosali.app.ui.components.ArtworkImage
@@ -55,6 +56,11 @@ fun FullPlayerSheet(
     onCycleRepeat: () -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit = {},
     onSetSleepTimer: (Int?) -> Unit = {},
+    onSkipBy: (Double) -> Unit = {},
+    onSetSleepAtEndOfTrack: (Boolean) -> Unit = {},
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
+    onRemoveQueueItem: (Int) -> Unit = {},
+    onClearQueue: () -> Unit = {},
     onToggleLike: () -> Unit,
     onDownload: () -> Unit,
     onAddPlaylist: () -> Unit = {},
@@ -68,6 +74,7 @@ fun FullPlayerSheet(
     val context = LocalContext.current
     val isLive = item.kind == PlayableKind.LIVE
     val isAd = item.kind == PlayableKind.AD
+    val isSpoken = item.kind == PlayableKind.PODCAST || item.kind == PlayableKind.AUDIOBOOK
     var activeTab by remember { mutableIntStateOf(0) } // 0: در حال پخش | 1: متن | 2: صف
     val lyricsLines = remember(item.lyrics) { LyricsParser.parseLrcLyrics(item.lyrics) }
     val isTimed = remember(lyricsLines) { LyricsParser.hasTimedLyrics(lyricsLines) }
@@ -157,7 +164,23 @@ fun FullPlayerSheet(
                         }
                     }
 
-                    Box(modifier = Modifier.size(40.dp))
+                    if (item.kind != PlayableKind.AD) {
+                        IconButton(
+                            onClick = {
+                                val (subj, text) = ShareAndDeepLinks.buildPlayableShareText(item)
+                                ShareAndDeepLinks.shareText(context, subj, text)
+                            }
+                        ) {
+                            Icon(
+                                Icons.Rounded.Share,
+                                contentDescription = "اشتراک‌گذاری",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    } else {
+                        Box(modifier = Modifier.size(40.dp))
+                    }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -358,13 +381,36 @@ fun FullPlayerSheet(
                                             tint = if (state.shuffle) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(onClick = onPrev, enabled = !state.isAdLocked && !isLive) {
-                                        Icon(
-                                            Icons.Rounded.SkipPrevious,
-                                            contentDescription = "قبلی",
-                                            tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
-                                            modifier = Modifier.size(30.dp)
-                                        )
+                                    if (isSpoken) {
+                                        IconButton(
+                                            onClick = { onSkipBy(-15.0) },
+                                            enabled = !state.isAdLocked,
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Icon(
+                                                    Icons.Rounded.FastRewind,
+                                                    contentDescription = "۱۵ ثانیه به عقب",
+                                                    tint = if (!state.isAdLocked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                                Text(
+                                                    "۱۵ث",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (!state.isAdLocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f)
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        IconButton(onClick = onPrev, enabled = !state.isAdLocked && !isLive) {
+                                            Icon(
+                                                Icons.Rounded.SkipPrevious,
+                                                contentDescription = "قبلی",
+                                                tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = onTogglePlay,
@@ -385,13 +431,36 @@ fun FullPlayerSheet(
                                             )
                                         }
                                     }
-                                    IconButton(onClick = onNext, enabled = !state.isAdLocked && !isLive) {
-                                        Icon(
-                                            Icons.Rounded.SkipNext,
-                                            contentDescription = "بعدی",
-                                            tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
-                                            modifier = Modifier.size(30.dp)
-                                        )
+                                    if (isSpoken) {
+                                        IconButton(
+                                            onClick = { onSkipBy(15.0) },
+                                            enabled = !state.isAdLocked,
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Icon(
+                                                    Icons.Rounded.FastForward,
+                                                    contentDescription = "۱۵ ثانیه به جلو",
+                                                    tint = if (!state.isAdLocked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                                Text(
+                                                    "۱۵ث",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (!state.isAdLocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f)
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        IconButton(onClick = onNext, enabled = !state.isAdLocked && !isLive) {
+                                            Icon(
+                                                Icons.Rounded.SkipNext,
+                                                contentDescription = "بعدی",
+                                                tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = onCycleRepeat,
@@ -436,7 +505,7 @@ fun FullPlayerSheet(
                                     }
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (state.sleepSecondsLeft != null) palette.purpleSoftBg else palette.inputBg,
+                                        color = if (state.sleepSecondsLeft != null || state.sleepAtEndOfTrack) palette.purpleSoftBg else palette.inputBg,
                                         border = androidx.compose.foundation.BorderStroke(1.dp, palette.cardBorder),
                                         modifier = Modifier.clickable { showUtilityPanel = !showUtilityPanel }
                                     ) {
@@ -447,7 +516,11 @@ fun FullPlayerSheet(
                                         ) {
                                             Icon(Icons.Rounded.Bedtime, null, tint = palette.purpleText, modifier = Modifier.size(15.dp))
                                             Text(
-                                                text = state.sleepSecondsLeft?.let { LyricsParser.formatDuration(it) } ?: "تایمر خواب",
+                                                text = when {
+                                                    state.sleepAtEndOfTrack -> "پایان قطعه"
+                                                    state.sleepSecondsLeft != null -> LyricsParser.formatDuration(state.sleepSecondsLeft)
+                                                    else -> "تایمر خواب"
+                                                },
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onSurface
@@ -486,9 +559,10 @@ fun FullPlayerSheet(
                                                 horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
                                                 listOf(null to "خاموش", 15 to "۱۵د", 30 to "۳۰د", 45 to "۴۵د", 60 to "۶۰د").forEach { (mins, lbl) ->
+                                                    val isOffSelected = mins == null && state.sleepSecondsLeft == null && !state.sleepAtEndOfTrack
                                                     Surface(
                                                         shape = CircleShape,
-                                                        color = palette.inputBg,
+                                                        color = if (isOffSelected) palette.purpleSoftBg else palette.inputBg,
                                                         modifier = Modifier.clickable {
                                                             onSetSleepTimer(mins)
                                                             showUtilityPanel = false
@@ -498,8 +572,36 @@ fun FullPlayerSheet(
                                                             lbl,
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            color = if (isOffSelected) palette.purpleText else MaterialTheme.colorScheme.onSurface,
                                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (!isLive && !isAd) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = if (state.sleepAtEndOfTrack) palette.purpleSoftBg else palette.inputBg,
+                                                    border = androidx.compose.foundation.BorderStroke(
+                                                        1.dp,
+                                                        if (state.sleepAtEndOfTrack) palette.purpleText.copy(alpha = 0.45f) else palette.cardBorder
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            onSetSleepAtEndOfTrack(!state.sleepAtEndOfTrack)
+                                                            showUtilityPanel = false
+                                                        }
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier.padding(vertical = 8.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            "توقف پس از پایان این قطعه",
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (state.sleepAtEndOfTrack) palette.purpleText else MaterialTheme.colorScheme.onSurface
                                                         )
                                                     }
                                                 }
@@ -614,33 +716,117 @@ fun FullPlayerSheet(
                                 .weight(1f)
                                 .padding(16.dp)
                         ) {
-                            LazyColumn(contentPadding = PaddingValues(8.dp)) {
-                                itemsIndexed(state.queue) { idx, qItem ->
-                                    val current = idx == state.currentIndex
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (current) palette.mintSoftBg else Color.Transparent)
-                                            .clickable { onPlayQueueItem(qItem) }
-                                            .padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        ArtworkImage(qItem.coverUrl, qItem.title, Modifier.size(44.dp), RoundedCornerShape(10.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                qItem.title,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                color = if (current) palette.mintText else MaterialTheme.colorScheme.onSurface
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "صف پخش (${LyricsParser.formatPersianCount(state.queue.size)})",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (state.queue.size > 1) {
+                                        TextButton(
+                                            onClick = onClearQueue,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(15.dp)
                                             )
-                                            Text(qItem.artist, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                "پاک‌سازی صف",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
                                         }
-                                        qItem.durationSeconds?.let {
-                                            Text(LyricsParser.formatDuration(it), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                LazyColumn(
+                                    contentPadding = PaddingValues(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    itemsIndexed(state.queue) { idx, qItem ->
+                                        val current = idx == state.currentIndex
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (current) palette.mintSoftBg else Color.Transparent)
+                                                .clickable { onPlayQueueItem(qItem) }
+                                                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ArtworkImage(qItem.coverUrl, qItem.title, Modifier.size(44.dp), RoundedCornerShape(10.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    qItem.title,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = if (current) palette.mintText else MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    qItem.artist,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (idx > 0) {
+                                                    IconButton(
+                                                        onClick = { onMoveQueueItem(idx, idx - 1) },
+                                                        modifier = Modifier.size(30.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.KeyboardArrowUp,
+                                                            contentDescription = "انتقال به بالا",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (idx < state.queue.lastIndex) {
+                                                    IconButton(
+                                                        onClick = { onMoveQueueItem(idx, idx + 1) },
+                                                        modifier = Modifier.size(30.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.KeyboardArrowDown,
+                                                            contentDescription = "انتقال به پایین",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (!current) {
+                                                    IconButton(
+                                                        onClick = { onRemoveQueueItem(idx) },
+                                                        modifier = Modifier.size(30.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.DeleteOutline,
+                                                            contentDescription = "حذف از صف",
+                                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

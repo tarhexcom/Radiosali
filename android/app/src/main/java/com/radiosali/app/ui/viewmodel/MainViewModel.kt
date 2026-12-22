@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
 import com.radiosali.app.RadiosaliApplication
+import com.radiosali.app.data.local.CatalogSnapshot
 import com.radiosali.app.data.local.LikedEntity
+import com.radiosali.app.data.local.RecentEntity
 import com.radiosali.app.data.local.SearchHistoryEntity
 import com.radiosali.app.data.local.UserPlaylistEntity
 import com.radiosali.app.data.remote.BannerEngine
@@ -16,6 +18,9 @@ import com.radiosali.app.data.remote.LiveChannelParser
 import com.radiosali.app.data.remote.LiveChannelsResult
 import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.domain.model.*
+import com.radiosali.app.domain.util.BackupImportSummary
+import com.radiosali.app.domain.util.DeepLinkTarget
+import com.radiosali.app.domain.util.LibraryBackupCodec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -134,6 +139,33 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     init {
+        val cached = app.catalogCache.load()
+        if (cached != null) {
+            _catalog.value = CatalogUiState(
+                loading = false,
+                liveLoading = false,
+                liveChannels = cached.liveChannels,
+                playlists = cached.playlists,
+                featuredTracks = cached.featuredTracks,
+                recentTracks = cached.recentTracks,
+                popularTracks = cached.popularTracks,
+                albums = cached.albums,
+                artists = cached.artists,
+                artistsTotal = cached.artistsTotal,
+                genres = cached.genres,
+                podcasts = cached.podcasts,
+                podcastsTotal = cached.podcastsTotal.coerceAtLeast(cached.podcasts.size),
+                audiobooks = cached.audiobooks,
+                audiobooksTotal = cached.audiobooksTotal.coerceAtLeast(cached.audiobooks.size),
+                bannerSlots = cached.bannerSlots
+            )
+            val cachedSlug = cached.playlists.firstOrNull { !it.hub }?.slug
+                ?: cached.playlists.firstOrNull()?.slug
+                ?: cached.liveChannels.firstOrNull()?.slug
+            if (!cachedSlug.isNullOrBlank()) {
+                app.playerController.setDefaultPolicySlug(cachedSlug)
+            }
+        }
         loadCatalog()
     }
 
@@ -279,7 +311,8 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
     fun loadCatalog() {
         viewModelScope.launch {
             val prev = _catalog.value
-            _catalog.value = prev.copy(loading = true, error = null, liveLoading = true, liveError = null, liveErrorKind = null)
+            val hasWarmData = prev.playlists.isNotEmpty() || prev.liveChannels.isNotEmpty() || prev.popularTracks.isNotEmpty()
+            _catalog.value = prev.copy(loading = !hasWarmData, error = null, liveLoading = prev.liveChannels.isEmpty(), liveError = null, liveErrorKind = null)
             try {
                 supervisorScope {
                     val liveDef = async { fetchLiveChannelsResult() }
@@ -338,7 +371,7 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
                         pls == null && feat == null && rec == null && pop == null &&
                         prev.playlists.isEmpty() && prev.featuredTracks.isEmpty() && prev.liveChannels.isEmpty()
 
-                    _catalog.value = prev.copy(
+                    val updatedState = prev.copy(
                         loading = false,
                         error = if (allPrimaryFailed) "خطا در اتصال به سرور رادیوسالی" else null,
                         liveLoading = false,
@@ -363,6 +396,29 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
                         audiobooksHasMore = if (bookPage != null) (bookPage.hasNextPage || bookTotal > bookData.size) else prev.audiobooksHasMore,
                         bannerSlots = banners ?: prev.bannerSlots
                     )
+                    _catalog.value = updatedState
+                    if (!allPrimaryFailed) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            app.catalogCache.save(
+                                CatalogSnapshot(
+                                    liveChannels = updatedState.liveChannels,
+                                    playlists = updatedState.playlists,
+                                    featuredTracks = updatedState.featuredTracks,
+                                    recentTracks = updatedState.recentTracks,
+                                    popularTracks = updatedState.popularTracks,
+                                    albums = updatedState.albums,
+                                    artists = updatedState.artists,
+                                    artistsTotal = updatedState.artistsTotal,
+                                    genres = updatedState.genres,
+                                    podcasts = updatedState.podcasts,
+                                    podcastsTotal = updatedState.podcastsTotal,
+                                    audiobooks = updatedState.audiobooks,
+                                    audiobooksTotal = updatedState.audiobooksTotal,
+                                    bannerSlots = updatedState.bannerSlots
+                                )
+                            )
+                        }
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -561,6 +617,26 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
         _playlistPickerItem.value = item
     }
 
+    fun handleDeepLink(target: DeepLinkTarget) {
+        val route: DetailRoute? = when (target.type.lowercase()) {
+            "playlist" -> DetailRoute.Playlist(target.slug, target.title, _catalog.value.playlists.firstOrNull { it.slug == target.slug })
+            "artist" -> DetailRoute.Artist(target.slug, target.title)
+            "album" -> DetailRoute.Album(target.slug, target.title)
+            "podcast" -> DetailRoute.Podcast(target.slug, target.title)
+            "audiobook" -> DetailRoute.Audiobook(target.slug, target.title)
+            "genre" -> DetailRoute.Genre(target.slug, target.title)
+            "live" -> {
+                _activeTab.value = AppTab.LIVE
+                _detailStack.value = emptyList()
+                null
+            }
+            else -> null
+        }
+        if (route != null) {
+            _detailStack.value = listOf(route)
+        }
+    }
+
     fun createUserPlaylist(name: String, initialItem: PlayableItem? = null) {
         val trimmed = name.trim().ifEmpty { "پلی‌لیست جدید" }
         val items = if (initialItem != null) listOf(initialItem) else emptyList()
@@ -590,8 +666,110 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
         }
     }
 
+    fun renameUserPlaylist(playlistId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val pl = userPlaylists.value.firstOrNull { it.id == playlistId } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertUserPlaylist(
+                UserPlaylistEntity(
+                    id = pl.id,
+                    name = trimmed,
+                    itemsJson = gson.toJson(pl.items),
+                    createdAt = pl.createdAt
+                )
+            )
+        }
+    }
+
+    fun removeTrackFromUserPlaylist(playlistId: String, uid: String) {
+        val pl = userPlaylists.value.firstOrNull { it.id == playlistId } ?: return
+        val next = pl.items.filterNot { it.uid == uid }
+        if (next.size == pl.items.size) return
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertUserPlaylist(
+                UserPlaylistEntity(
+                    id = pl.id,
+                    name = pl.name,
+                    itemsJson = gson.toJson(next),
+                    createdAt = pl.createdAt
+                )
+            )
+        }
+    }
+
+    fun moveTrackInUserPlaylist(playlistId: String, fromIdx: Int, toIdx: Int) {
+        val pl = userPlaylists.value.firstOrNull { it.id == playlistId } ?: return
+        if (fromIdx !in pl.items.indices || toIdx !in pl.items.indices || fromIdx == toIdx) return
+        val copy = pl.items.toMutableList()
+        val moved = copy.removeAt(fromIdx)
+        copy.add(toIdx, moved)
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertUserPlaylist(
+                UserPlaylistEntity(
+                    id = pl.id,
+                    name = pl.name,
+                    itemsJson = gson.toJson(copy),
+                    createdAt = pl.createdAt
+                )
+            )
+        }
+    }
+
     fun deleteUserPlaylist(playlistId: String) {
         viewModelScope.launch(Dispatchers.IO) { dao.deleteUserPlaylist(playlistId) }
+    }
+
+    fun exportLibraryBackupJson(): String {
+        return LibraryBackupCodec.encode(
+            likedItems = likedItems.value,
+            userPlaylists = userPlaylists.value,
+            recentItems = recentItems.value,
+            pinnedIntlIds = pinnedIntlIds.value,
+            resumeItems = app.resumeStore.entries.value,
+            gson = gson
+        )
+    }
+
+    suspend fun importLibraryBackupJson(raw: String): BackupImportSummary {
+        val parsed = LibraryBackupCodec.decode(raw, gson)
+        val existingLiked = likedItems.value.map { it.uid }.toSet()
+        val existingPlaylists = userPlaylists.value.map { it.id }.toSet()
+        val existingRecent = recentItems.value.map { it.uid }.toSet()
+
+        val newLiked = parsed.likedItems.filter { it.uid !in existingLiked }
+        val newPlaylists = parsed.userPlaylists.filter { it.id !in existingPlaylists }
+        val newRecent = parsed.recentItems.filter { it.uid !in existingRecent }
+
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            newLiked.forEach { item ->
+                dao.insertLiked(LikedEntity(item.uid, gson.toJson(item)))
+            }
+            newPlaylists.forEach { pl ->
+                dao.upsertUserPlaylist(
+                    UserPlaylistEntity(
+                        id = pl.id,
+                        name = pl.name,
+                        itemsJson = gson.toJson(pl.items),
+                        createdAt = pl.createdAt
+                    )
+                )
+            }
+            newRecent.forEach { item ->
+                dao.insertRecent(RecentEntity(item.uid, gson.toJson(item)))
+            }
+            if (parsed.pinnedIntlIds.isNotEmpty()) {
+                prefs.mergePinnedIntl(parsed.pinnedIntlIds)
+            }
+            parsed.resumeItems.forEach { entry ->
+                app.resumeStore.saveProgress(entry.item, entry.position, entry.duration)
+            }
+        }
+        return BackupImportSummary(
+            likedAdded = newLiked.size,
+            playlistsAdded = newPlaylists.size,
+            recentAdded = newRecent.size
+        )
     }
 
     class Factory(private val app: RadiosaliApplication) : ViewModelProvider.Factory {

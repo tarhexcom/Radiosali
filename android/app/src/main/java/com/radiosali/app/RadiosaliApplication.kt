@@ -5,7 +5,10 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.radiosali.app.data.local.CatalogCache
+import com.radiosali.app.data.local.LastSessionStore
 import com.radiosali.app.data.local.RadiosaliDatabase
+import com.radiosali.app.data.local.ResumeProgressStore
 import com.radiosali.app.data.local.UserPreferences
 import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.playback.DownloadManager
@@ -16,6 +19,12 @@ class RadiosaliApplication : Application(), ImageLoaderFactory {
         private set
     lateinit var preferences: UserPreferences
         private set
+    lateinit var catalogCache: CatalogCache
+        private set
+    lateinit var resumeStore: ResumeProgressStore
+        private set
+    lateinit var lastSessionStore: LastSessionStore
+        private set
     lateinit var downloadManager: DownloadManager
         private set
     lateinit var playerController: PlayerController
@@ -25,8 +34,11 @@ class RadiosaliApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         database = RadiosaliDatabase.getInstance(this)
         preferences = UserPreferences(this)
+        catalogCache = CatalogCache(this)
+        resumeStore = ResumeProgressStore(this)
+        lastSessionStore = LastSessionStore(this)
         downloadManager = DownloadManager(this, database.libraryDao())
-        playerController = PlayerController(this, database.libraryDao(), downloadManager)
+        playerController = PlayerController(this, database.libraryDao(), downloadManager, resumeStore, lastSessionStore)
     }
 
     override fun newImageLoader(): ImageLoader {

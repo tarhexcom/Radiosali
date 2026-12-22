@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronUp, Loader2, Play, Shuffle } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronUp, Loader2, Play, Share2, Shuffle } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import {
   chapterToPlayable,
@@ -15,6 +15,7 @@ import {
 } from '../services/radioApi';
 import type { DetailView, PlayableItem, RadioAlbum, RadioArtist, RadioChannel } from '../types/radio';
 import { formatPersianCount } from '../utils/lyrics';
+import { buildDetailShareUrl, shareContent } from '../utils/shareAndLinks';
 import { Artwork } from './Artwork';
 import { ChannelBannerCard, ChannelBannerHero } from './ChannelBanner';
 import { LazySentinel, useLazySlice } from './LazySentinel';
@@ -54,6 +55,7 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({
   const [artistTracksHasMore, setArtistTracksHasMore] = useState(false);
   const [bioExpanded, setBioExpanded] = useState(false);
   const [bioOverflowing, setBioOverflowing] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied'>('idle');
   const bioRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
@@ -296,16 +298,50 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({
   const canExpandBio = Boolean(description && (bioOverflowing || bioExpanded || description.length > 140));
   const expandLabel = detail.type === 'artist' ? 'مشاهده کامل بیوگرافی' : 'مشاهده کامل توضیحات';
 
+  const handleShare = async () => {
+    const url = buildDetailShareUrl(detail);
+    const result = await shareContent({
+      title: title || detail.title,
+      text: `در رادیوسالی بشنوید: ${title || detail.title}`,
+      url,
+    });
+    if (result === 'copied') {
+      setShareFeedback('copied');
+      window.setTimeout(() => setShareFeedback('idle'), 2000);
+    }
+  };
+
   return (
     <div className="space-y-8">
-      <button
-        type="button"
-        onClick={onBack}
-        className="min-h-[44px] inline-flex items-center gap-2 text-sm font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
-      >
-        <ArrowRight className="w-4 h-4" />
-        <span>بازگشت</span>
-      </button>
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="min-h-[44px] inline-flex items-center gap-2 text-sm font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
+        >
+          <ArrowRight className="w-4 h-4 ltr:rotate-180" />
+          <span>بازگشت</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleShare()}
+          aria-label="اشتراک‌گذاری"
+          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold border border-[#EEEEF2] dark:border-zinc-800 bg-white dark:bg-[#13161D] text-zinc-700 dark:text-zinc-200 hover:border-[#39C9AD] hover:text-[#28A88F] dark:hover:text-[#54D5BD] transition-colors cursor-pointer"
+        >
+          {shareFeedback === 'copied' ? (
+            <>
+              <Check className="w-3.5 h-3.5 text-[#39C9AD]" />
+              <span>لینک کپی شد</span>
+            </>
+          ) : (
+            <>
+              <Share2 className="w-3.5 h-3.5" />
+              <span>اشتراک‌گذاری</span>
+            </>
+          )}
+        </button>
+      </div>
 
       {/* Dedicated Bespoke Hero Banner for Playlists, or Editorial Header for other entities */}
       {detail.type === 'playlist' && playlistChannel ? (

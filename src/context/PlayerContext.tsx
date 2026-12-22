@@ -25,6 +25,14 @@ import type {
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
+export interface ResumeEntry {
+  uid: string;
+  item: PlayableItem;
+  position: number;
+  duration: number;
+  updatedAt: number;
+}
+
 interface PlayerContextValue {
   currentItem: PlayableItem | null;
   queue: PlayableItem[];
@@ -43,8 +51,10 @@ interface PlayerContextValue {
   shuffle: boolean;
   repeatMode: RepeatMode;
   sleepSecondsLeft: number | null;
+  sleepAtEndOfTrack: boolean;
   likedItems: PlayableItem[];
   recentItems: PlayableItem[];
+  resumeItems: ResumeEntry[];
   recentPlaylistSlugs: string[];
   downloads: OfflineDownloadItem[];
   userPlaylists: UserPlaylist[];
@@ -60,6 +70,7 @@ interface PlayerContextValue {
   openArtistProfile: (name: string, slug?: string | null) => void;
   clearRequestedArtist: () => void;
   playItem: (item: PlayableItem, newQueue?: PlayableItem[]) => void;
+  playShuffled: (items: PlayableItem[]) => void;
   playLiveChannel: (channel: RadioChannel) => Promise<void>;
   togglePlay: () => void;
   nextTrack: () => void;
@@ -72,11 +83,17 @@ interface PlayerContextValue {
   toggleShuffle: () => void;
   cycleRepeatMode: () => void;
   addToQueue: (item: PlayableItem) => void;
+  playNext: (item: PlayableItem) => void;
+  moveQueueItem: (fromIdx: number, toIdx: number) => void;
+  clearQueue: () => void;
   removeFromQueue: (index: number) => void;
   setSleepTimer: (minutes: number | null) => void;
+  setSleepAtEndOfTrack: (enabled: boolean) => void;
   toggleLike: (item: PlayableItem) => void;
   isLiked: (uid: string) => boolean;
   clearRecent: () => void;
+  getResumePosition: (uid: string) => number;
+  clearResumeItem: (uid: string) => void;
   recordRecentPlaylist: (slug: string) => void;
   clearError: () => void;
   clearStreamNotice: () => void;
@@ -92,6 +109,12 @@ interface PlayerContextValue {
   addTrackToUserPlaylist: (playlistId: string, item: PlayableItem) => void;
   removeTrackFromUserPlaylist: (playlistId: string, uid: string) => void;
   moveTrackInUserPlaylist: (playlistId: string, fromIdx: number, toIdx: number) => void;
+  importLibraryData: (payload: {
+    likedItems: PlayableItem[];
+    userPlaylists: UserPlaylist[];
+    recentItems?: PlayableItem[];
+    resumeItems?: ResumeEntry[];
+  }) => { likedAdded: number; playlistsAdded: number; recentAdded: number };
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -103,9 +126,93 @@ const STORAGE_VOLUME = 'radiosali_vol_v2';
 const STORAGE_DOWNLOADS = 'radiosali_downloads_v1';
 const STORAGE_PLAYLISTS = 'radiosali_user_playlists_v1';
 const STORAGE_DEAD_STREAMS = 'radiosali_dead_streams_v1';
+const STORAGE_RESUME = 'radiosali_resume_v1';
+const STORAGE_LAST_SESSION = 'radiosali_last_session_v1';
 const DEAD_STREAM_TTL_MS = 30 * 60 * 1000;
+const RESUME_MIN_SECONDS = 5;
+const RESUME_END_MARGIN_SECONDS = 12;
+const RESUME_MAX_ENTRIES = 16;
 const MAX_LIVE_RECONNECTS = 2;
 const MAX_INTL_AUTO_SKIPS = 5;
+
+interface SavedSession {
+  currentItem: PlayableItem;
+  queue: PlayableItem[];
+  currentIndex: number;
+}
+
+function readLastSession(): SavedSession | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_LAST_SESSION);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedSession>;
+    if (!parsed || !parsed.currentItem || typeof parsed.currentItem.uid !== 'string') return null;
+    if (parsed.currentItem.kind === 'ad') return null;
+    const safeQueue = Array.isArray(parsed.queue)
+      ? parsed.queue.filter((x) => x && typeof x.uid === 'string' && x.kind !== 'ad').slice(0, 60)
+      : [parsed.currentItem];
+    const resolvedQueue = safeQueue.length > 0 ? safeQueue : [parsed.currentItem];
+    const foundIdx = resolvedQueue.findIndex((x) => x.uid === parsed.currentItem!.uid);
+    return {
+      currentItem: parsed.currentItem,
+      queue: resolvedQueue,
+      currentIndex: foundIdx >= 0 ? foundIdx : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLastSession(session: SavedSession | null): void {
+  try {
+    if (!session || session.currentItem.kind === 'ad') return;
+    const trimmedQueue = session.queue.filter((x) => x.kind !== 'ad').slice(0, 60);
+    localStorage.setItem(
+      STORAGE_LAST_SESSION,
+      JSON.stringify({
+        currentItem: session.currentItem,
+        queue: trimmedQueue,
+        currentIndex: session.currentIndex,
+      })
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function readResumeEntries(): ResumeEntry[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_RESUME);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (e): e is ResumeEntry =>
+          Boolean(
+            e &&
+              typeof e.uid === 'string' &&
+              e.item &&
+              (e.item.kind === 'podcast' || e.item.kind === 'audiobook') &&
+              typeof e.position === 'number' &&
+              Number.isFinite(e.position) &&
+              e.position >= RESUME_MIN_SECONDS
+          )
+      )
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .slice(0, RESUME_MAX_ENTRIES);
+  } catch {
+    return [];
+  }
+}
+
+function writeResumeEntries(list: ResumeEntry[]) {
+  try {
+    localStorage.setItem(STORAGE_RESUME, JSON.stringify(list.slice(0, RESUME_MAX_ENTRIES)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const SILENT_WAV_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
@@ -193,6 +300,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const reconnectAttemptRef = useRef<number>(0);
   const autoSkipCountRef = useRef<number>(0);
   const deadMapRef = useRef<Map<string, number>>(readDeadStreamsMap());
+  const pendingResumeSeekRef = useRef<{ token: number; seconds: number } | null>(null);
+  const lastResumeSaveMsRef = useRef<number>(0);
   const handleStreamFailureRef = useRef<
     ((item: PlayableItem, reason: string) => void) | null
   >(null);
@@ -213,9 +322,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     | null
   >(null);
 
-  const [queue, setQueue] = useState<PlayableItem[]>([]);
-  const [currentIndex, setCurrentIndex] = useState<number>(-1);
-  const [currentItem, setCurrentItem] = useState<PlayableItem | null>(null);
+  const initialSessionRef = useRef<SavedSession | null | undefined>(undefined);
+  if (initialSessionRef.current === undefined) {
+    initialSessionRef.current = readLastSession();
+  }
+  const hasStartedAudioRef = useRef<boolean>(false);
+
+  const [queue, setQueue] = useState<PlayableItem[]>(() => initialSessionRef.current?.queue ?? []);
+  const [currentIndex, setCurrentIndex] = useState<number>(
+    () => initialSessionRef.current?.currentIndex ?? -1
+  );
+  const [currentItem, setCurrentItem] = useState<PlayableItem | null>(
+    () => initialSessionRef.current?.currentItem ?? null
+  );
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
@@ -225,7 +344,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     () => new Set(deadMapRef.current.keys())
   );
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [duration, setDuration] = useState(
+    () => initialSessionRef.current?.currentItem.durationSeconds ?? 0
+  );
 
   const [volume, setVolumeState] = useState<number>(() => {
     try {
@@ -242,6 +363,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const [sleepSecondsLeft, setSleepSecondsLeft] = useState<number | null>(null);
+  const [sleepAtEndOfTrack, setSleepAtEndOfTrackState] = useState(false);
+  const sleepAtEndRef = useRef(false);
+  sleepAtEndRef.current = sleepAtEndOfTrack;
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [playlistPickerItem, setPlaylistPickerItem] = useState<PlayableItem | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
@@ -257,6 +381,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [recentItems, setRecentItems] = useState<PlayableItem[]>(() =>
     readStoredList<PlayableItem>(STORAGE_RECENT)
   );
+  const [resumeItems, setResumeItems] = useState<ResumeEntry[]>(() => readResumeEntries());
+  const resumeItemsRef = useRef<ResumeEntry[]>(resumeItems);
+  resumeItemsRef.current = resumeItems;
   const [recentPlaylistSlugs, setRecentPlaylistSlugs] = useState<string[]>(() =>
     readStoredList<string>(STORAGE_RECENT_PLAYLISTS)
   );
@@ -434,12 +561,20 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         autoSkipCountRef.current = 0;
       }
 
+      hasStartedAudioRef.current = true;
       const token = ++playTokenRef.current;
       const remoteUrls = getCandidateUrls(item);
 
       setCurrentItem(item);
       setErrorMessage(null);
-      setCurrentTime(0);
+      const savedResume =
+        item.kind === 'podcast' || item.kind === 'audiobook'
+          ? resumeItemsRef.current.find((r) => r.uid === item.uid)?.position ?? 0
+          : 0;
+      pendingResumeSeekRef.current =
+        savedResume >= RESUME_MIN_SECONDS ? { token, seconds: savedResume } : null;
+      lastResumeSaveMsRef.current = 0;
+      setCurrentTime(savedResume >= RESUME_MIN_SECONDS ? savedResume : 0);
       setDuration(item.kind === 'live' ? 0 : item.durationSeconds ?? 0);
       setIsBuffering(true);
       recordRecent(item);
@@ -899,6 +1034,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [bumpAdCounters, clearAdTimers, startPlayback, tryInsertAdBreakThen]
   );
 
+  const playShuffled = useCallback(
+    (items: PlayableItem[]) => {
+      const clean = items.filter((it) => it && it.uid && it.kind !== 'ad');
+      if (clean.length === 0) return;
+      const shuffled = [...clean];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+      setShuffle(true);
+      playItem(shuffled[0], shuffled);
+    },
+    [playItem]
+  );
+
   const playLiveChannel = useCallback(
     async (channel: RadioChannel) => {
       clearAdTimers();
@@ -1020,7 +1170,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     setErrorMessage(null);
-    if (item.kind === 'live') {
+    if (item.kind === 'live' || !hasStartedAudioRef.current || !audio.src) {
       startPlayback(item);
       return;
     }
@@ -1098,11 +1248,78 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const addToQueue = useCallback((item: PlayableItem) => {
+    if (item.kind === 'ad') return;
     setQueue((prev) => {
-      if (prev.some((q) => q.uid === item.uid)) return prev;
+      if (prev.some((q) => q.uid === item.uid)) {
+        showStreamNotice('این قطعه در صف پخش وجود دارد.', 2200);
+        return prev;
+      }
+      if (prev.length === 0) setCurrentIndex(0);
+      showStreamNotice(`«${item.title}» به صف پخش اضافه شد.`, 2200);
       return [...prev, item];
     });
+  }, [showStreamNotice]);
+
+  const playNext = useCallback((item: PlayableItem) => {
+    if (item.kind === 'ad') return;
+    setQueue((prev) => {
+      if (prev.length === 0) {
+        setCurrentIndex(0);
+        return [item];
+      }
+      const curIdx = Math.max(0, Math.min(currentIndexRef.current, prev.length - 1));
+      const existingIdx = prev.findIndex((q) => q.uid === item.uid);
+      if (existingIdx === curIdx) {
+        return prev;
+      }
+      const copy = prev.filter((q) => q.uid !== item.uid);
+      const adjustedCurIdx = existingIdx >= 0 && existingIdx < curIdx ? curIdx - 1 : curIdx;
+      copy.splice(adjustedCurIdx + 1, 0, item);
+      if (adjustedCurIdx !== currentIndexRef.current) {
+        setCurrentIndex(adjustedCurIdx);
+      }
+      return copy;
+    });
+    showStreamNotice(`«${item.title}» به‌عنوان قطعه بعدی پخش می‌شود.`, 2400);
+  }, [showStreamNotice]);
+
+  const moveQueueItem = useCallback((fromIdx: number, toIdx: number) => {
+    setQueue((prev) => {
+      if (
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= prev.length ||
+        toIdx >= prev.length ||
+        fromIdx === toIdx
+      ) {
+        return prev;
+      }
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      const cur = currentIndexRef.current;
+      if (cur === fromIdx) {
+        setCurrentIndex(toIdx);
+      } else if (fromIdx < cur && toIdx >= cur) {
+        setCurrentIndex(cur - 1);
+      } else if (fromIdx > cur && toIdx <= cur) {
+        setCurrentIndex(cur + 1);
+      }
+      return copy;
+    });
   }, []);
+
+  const clearQueue = useCallback(() => {
+    const cur = currentItemRef.current;
+    if (cur && cur.kind !== 'ad') {
+      setQueue([cur]);
+      setCurrentIndex(0);
+    } else {
+      setQueue([]);
+      setCurrentIndex(-1);
+    }
+    showStreamNotice('صف پخش پاک‌سازی شد.', 2200);
+  }, [showStreamNotice]);
 
   const removeFromQueue = useCallback((index: number) => {
     setQueue((prev) => {
@@ -1118,8 +1335,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setSleepTimer = useCallback((minutes: number | null) => {
     if (minutes === null) {
       setSleepSecondsLeft(null);
+      setSleepAtEndOfTrackState(false);
     } else {
+      setSleepAtEndOfTrackState(false);
       setSleepSecondsLeft(minutes * 60);
+    }
+  }, []);
+
+  const setSleepAtEndOfTrack = useCallback((enabled: boolean) => {
+    setSleepAtEndOfTrackState(enabled);
+    if (enabled) {
+      setSleepSecondsLeft(null);
     }
   }, []);
 
@@ -1144,6 +1370,58 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {
       // ignore
     }
+  }, []);
+
+  const saveResumePosition = useCallback(
+    (item: PlayableItem, pos: number, dur: number, force = false) => {
+      if (item.kind !== 'podcast' && item.kind !== 'audiobook') return;
+      if (!Number.isFinite(pos)) return;
+      const now = Date.now();
+      if (!force && now - lastResumeSaveMsRef.current < 4000) return;
+
+      const resolvedDur = dur > 0 ? dur : item.durationSeconds ?? 0;
+      if (resolvedDur > 30 && pos >= resolvedDur - RESUME_END_MARGIN_SECONDS) {
+        setResumeItems((prev) => {
+          if (!prev.some((e) => e.uid === item.uid)) return prev;
+          const next = prev.filter((e) => e.uid !== item.uid);
+          writeResumeEntries(next);
+          return next;
+        });
+        lastResumeSaveMsRef.current = now;
+        return;
+      }
+
+      if (pos < RESUME_MIN_SECONDS) return;
+      lastResumeSaveMsRef.current = now;
+      setResumeItems((prev) => {
+        const entry: ResumeEntry = {
+          uid: item.uid,
+          item,
+          position: pos,
+          duration: resolvedDur,
+          updatedAt: now,
+        };
+        const rest = prev.filter((e) => e.uid !== item.uid);
+        const next = [entry, ...rest].slice(0, RESUME_MAX_ENTRIES);
+        writeResumeEntries(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const getResumePosition = useCallback(
+    (uid: string) => resumeItemsRef.current.find((e) => e.uid === uid)?.position ?? 0,
+    []
+  );
+
+  const clearResumeItem = useCallback((uid: string) => {
+    setResumeItems((prev) => {
+      if (!prev.some((e) => e.uid === uid)) return prev;
+      const next = prev.filter((e) => e.uid !== uid);
+      writeResumeEntries(next);
+      return next;
+    });
   }, []);
 
   const clearError = useCallback(() => setErrorMessage(null), []);
@@ -1428,6 +1706,75 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [persistPlaylists]
   );
 
+  const importLibraryData = useCallback(
+    (payload: {
+      likedItems: PlayableItem[];
+      userPlaylists: UserPlaylist[];
+      recentItems?: PlayableItem[];
+      resumeItems?: ResumeEntry[];
+    }) => {
+      let likedAdded = 0;
+      let playlistsAdded = 0;
+      let recentAdded = 0;
+
+      if (payload.likedItems.length > 0) {
+        setLikedItems((prev) => {
+          const existing = new Set(prev.map((x) => x.uid));
+          const fresh = payload.likedItems.filter((x) => !existing.has(x.uid));
+          likedAdded = fresh.length;
+          if (fresh.length === 0) return prev;
+          const next = [...fresh, ...prev];
+          writeStoredList(STORAGE_LIKED, next);
+          return next;
+        });
+      }
+
+      if (payload.userPlaylists.length > 0) {
+        setUserPlaylists((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const fresh = payload.userPlaylists.filter((p) => !existingIds.has(p.id));
+          playlistsAdded = fresh.length;
+          if (fresh.length === 0) return prev;
+          const next = [...fresh, ...prev];
+          persistPlaylists(next);
+          return next;
+        });
+      }
+
+      if (payload.recentItems && payload.recentItems.length > 0) {
+        setRecentItems((prev) => {
+          const existing = new Set(prev.map((x) => x.uid));
+          const fresh = payload.recentItems!.filter((x) => !existing.has(x.uid));
+          recentAdded = fresh.length;
+          if (fresh.length === 0) return prev;
+          const next = [...prev, ...fresh].slice(0, 30);
+          writeStoredList(STORAGE_RECENT, next);
+          return next;
+        });
+      }
+
+      if (payload.resumeItems && payload.resumeItems.length > 0) {
+        setResumeItems((prev) => {
+          const map = new Map<string, ResumeEntry>();
+          for (const e of [...prev, ...payload.resumeItems!]) {
+            const existing = map.get(e.uid);
+            if (!existing || (e.updatedAt || 0) > (existing.updatedAt || 0)) {
+              map.set(e.uid, e);
+            }
+          }
+          const next = Array.from(map.values())
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+            .slice(0, RESUME_MAX_ENTRIES);
+          writeResumeEntries(next);
+          return next;
+        });
+      }
+
+      return { likedAdded, playlistsAdded, recentAdded };
+    },
+    [persistPlaylists]
+  );
+
   // Wire HTMLAudioElement event listeners
   useEffect(() => {
     const audio = audioRef.current;
@@ -1440,6 +1787,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (dur > 0) setDuration(dur);
 
       const item = currentItemRef.current;
+      if (item && (item.kind === 'podcast' || item.kind === 'audiobook')) {
+        saveResumePosition(item, cur, dur, false);
+      }
       if (item?.kind === 'ad' && item.telemetryToken && dur > 0) {
         const pct = (cur / dur) * 100;
         const marks: (25 | 50 | 75 | 100)[] = [25, 50, 75, 100];
@@ -1455,6 +1805,23 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
+      }
+      const pending = pendingResumeSeekRef.current;
+      if (pending && pending.token === playTokenRef.current) {
+        pendingResumeSeekRef.current = null;
+        const maxSeek =
+          Number.isFinite(audio.duration) && audio.duration > 15
+            ? Math.max(0, audio.duration - RESUME_END_MARGIN_SECONDS)
+            : pending.seconds;
+        const target = Math.min(pending.seconds, maxSeek);
+        if (target >= RESUME_MIN_SECONDS) {
+          try {
+            audio.currentTime = target;
+            setCurrentTime(target);
+          } catch {
+            // ignore seek failures before buffer is ready
+          }
+        }
       }
     };
 
@@ -1474,6 +1841,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const onPause = () => {
       if (isUnlockingRef.current) return;
+      const item = currentItemRef.current;
+      if (item && (item.kind === 'podcast' || item.kind === 'audiobook')) {
+        const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+        saveResumePosition(item, audio.currentTime || 0, dur, true);
+      }
       setIsPlaying(false);
     };
 
@@ -1500,6 +1872,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       if (item?.kind === 'live') {
         startPlayback(item);
+        return;
+      }
+      if (item && (item.kind === 'podcast' || item.kind === 'audiobook')) {
+        clearResumeItem(item.uid);
+      }
+      if (sleepAtEndRef.current) {
+        setSleepAtEndOfTrackState(false);
+        setIsPlaying(false);
+        showStreamNotice('تایمر خواب فعال شد و پخش متوقف گردید.', 3500);
         return;
       }
       if (repeatRef.current === 'one' && item) {
@@ -1564,6 +1945,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [
     clearReconnectTimer,
+    clearResumeItem,
     clearStallWatchdog,
     destroyHls,
     isMuted,
@@ -1571,6 +1953,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     markStreamHealthy,
     nextTrack,
     resumePendingAfterAd,
+    saveResumePosition,
+    showStreamNotice,
     startPlayback,
     volume,
   ]);
@@ -1724,6 +2108,48 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.clearInterval(id);
   }, [sleepSecondsLeft]);
 
+  // Persist last active item & queue so refreshing the page restores the mini-player ready to resume
+  useEffect(() => {
+    if (!currentItem || currentItem.kind === 'ad') return;
+    writeLastSession({ currentItem, queue, currentIndex });
+  }, [currentItem, queue, currentIndex]);
+
+  // Desktop keyboard shortcuts (Space: play/pause, Arrows: seek ±10s, M: mute)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const item = currentItemRef.current;
+      if (!item || item.kind === 'ad') return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.code === 'ArrowRight' && item.kind !== 'live') {
+        e.preventDefault();
+        skipBy(10);
+      } else if (e.code === 'ArrowLeft' && item.kind !== 'live') {
+        e.preventDefault();
+        skipBy(-10);
+      } else if (e.code === 'KeyM') {
+        toggleMute();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [skipBy, toggleMute, togglePlay]);
+
   // OS Media Session API (Bluetooth AVRCP, Car Stereos, Headphones & Lock Screen)
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentItem) return;
@@ -1843,8 +2269,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       shuffle,
       repeatMode,
       sleepSecondsLeft,
+      sleepAtEndOfTrack,
       likedItems,
       recentItems,
+      resumeItems,
       recentPlaylistSlugs,
       downloads,
       userPlaylists,
@@ -1860,6 +2288,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       openArtistProfile,
       clearRequestedArtist,
       playItem,
+      playShuffled,
       playLiveChannel,
       togglePlay,
       nextTrack,
@@ -1872,11 +2301,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleShuffle,
       cycleRepeatMode,
       addToQueue,
+      playNext,
+      moveQueueItem,
+      clearQueue,
       removeFromQueue,
       setSleepTimer,
+      setSleepAtEndOfTrack,
       toggleLike,
       isLiked,
       clearRecent,
+      getResumePosition,
+      clearResumeItem,
       recordRecentPlaylist,
       clearError,
       clearStreamNotice,
@@ -1892,6 +2327,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addTrackToUserPlaylist,
       removeTrackFromUserPlaylist,
       moveTrackInUserPlaylist,
+      importLibraryData,
     }),
     [
       currentItem,
@@ -1911,8 +2347,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       shuffle,
       repeatMode,
       sleepSecondsLeft,
+      sleepAtEndOfTrack,
       likedItems,
       recentItems,
+      resumeItems,
       recentPlaylistSlugs,
       downloads,
       userPlaylists,
@@ -1925,6 +2363,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       openArtistProfile,
       clearRequestedArtist,
       playItem,
+      playShuffled,
       playLiveChannel,
       togglePlay,
       nextTrack,
@@ -1937,11 +2376,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleShuffle,
       cycleRepeatMode,
       addToQueue,
+      playNext,
+      moveQueueItem,
+      clearQueue,
       removeFromQueue,
       setSleepTimer,
+      setSleepAtEndOfTrack,
       toggleLike,
       isLiked,
       clearRecent,
+      getResumePosition,
+      clearResumeItem,
       recordRecentPlaylist,
       clearError,
       clearStreamNotice,
@@ -1957,6 +2402,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addTrackToUserPlaylist,
       removeTrackFromUserPlaylist,
       moveTrackInUserPlaylist,
+      importLibraryData,
     ]
   );
 

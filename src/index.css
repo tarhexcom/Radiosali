@@ -75,6 +75,35 @@ input[type="range"].studio-slider:hover::-webkit-slider-thumb {
   transform: scale(1.18);
 }
 
+.dark input[type="range"].studio-slider::-webkit-slider-thumb {
+  border-color: #11141b;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5);
+}
+
+input[type="range"].studio-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #39C9AD;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(34, 36, 43, 0.25);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark input[type="range"].studio-slider::-moz-range-thumb {
+  border-color: #11141b;
+}
+
+:where(button, a, input, select, textarea, [role="button"]):focus-visible {
+  outline: 2px solid #39C9AD;
+  outline-offset: 2px;
+}
+
 /* Safe area bottom padding helper for mobile PWA */
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);

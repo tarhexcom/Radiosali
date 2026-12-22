@@ -11,8 +11,12 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.gson.Gson
+import com.radiosali.app.data.local.LastSessionStore
 import com.radiosali.app.data.local.LibraryDao
 import com.radiosali.app.data.local.RecentEntity
+import com.radiosali.app.data.local.ResumeEntry
+import com.radiosali.app.data.local.ResumeProgressStore
+import com.radiosali.app.data.local.ResumeRules
 import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.data.remote.toLivePlayable
 import com.radiosali.app.data.remote.toPlayable
@@ -39,6 +43,7 @@ data class PlayerUiState(
     val repeatMode: RepeatModeState = RepeatModeState.OFF,
     val playbackSpeed: Float = 1f,
     val sleepSecondsLeft: Int? = null,
+    val sleepAtEndOfTrack: Boolean = false,
     val lyricsLoading: Boolean = false,
     val errorMessage: String? = null,
     val streamNotice: String? = null,
@@ -51,7 +56,9 @@ data class PlayerUiState(
 class PlayerController(
     private val context: Context,
     private val dao: LibraryDao,
-    private val downloadManager: DownloadManager
+    private val downloadManager: DownloadManager,
+    private val resumeStore: ResumeProgressStore = ResumeProgressStore(context),
+    private val lastSessionStore: LastSessionStore = LastSessionStore(context)
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val gson = Gson()
@@ -59,6 +66,7 @@ class PlayerController(
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+    val resumeEntries: StateFlow<List<ResumeEntry>> = resumeStore.entries
 
     private var controller: MediaController? = null
     private var defaultPolicySlug: String = ""
@@ -75,6 +83,8 @@ class PlayerController(
     private var reconnectAttempt = 0
     private var autoSkipCount = 0
     private var playGeneration = 0L
+    private var pendingResumeSeekSec: Double = 0.0
+    private var lastResumeSaveMs: Long = 0L
     private val deadStreamTimestamps = mutableMapOf<String, Long>()
 
     private var tickerJob: Job? = null
@@ -98,7 +108,26 @@ class PlayerController(
     }
 
     init {
+        lastSessionStore.load()?.let { saved ->
+            _state.value = _state.value.copy(
+                currentItem = saved.currentItem,
+                queue = saved.queue,
+                currentIndex = saved.currentIndex,
+                durationSeconds = if (saved.currentItem.kind == PlayableKind.LIVE) 0.0 else (saved.currentItem.durationSeconds ?: 0).toDouble()
+            )
+        }
         connectService()
+    }
+
+    private fun persistSessionSnapshot() {
+        val snap = _state.value
+        val cur = snap.currentItem ?: return
+        if (cur.kind == PlayableKind.AD) return
+        val q = snap.queue
+        val idx = snap.currentIndex
+        scope.launch(Dispatchers.IO) {
+            lastSessionStore.save(cur, q, idx)
+        }
     }
 
     private fun connectService() {
@@ -133,6 +162,17 @@ class PlayerController(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) {
+                val cur = _state.value.currentItem
+                val mc = controller
+                if (cur != null && mc != null && ResumeRules.isTrackable(cur.kind)) {
+                    val posSec = mc.currentPosition / 1000.0
+                    val durSec = if (mc.duration > 0L) mc.duration / 1000.0 else _state.value.durationSeconds
+                    scope.launch(Dispatchers.IO) {
+                        resumeStore.saveProgress(cur, posSec, durSec)
+                    }
+                }
+            }
             _state.value = _state.value.copy(isPlaying = isPlaying)
         }
 
@@ -141,13 +181,28 @@ class PlayerController(
                 Player.STATE_BUFFERING -> _state.value = _state.value.copy(isBuffering = true)
                 Player.STATE_READY -> {
                     val durMs = controller?.duration ?: 0L
+                    val curItem = _state.value.currentItem
+                    if (pendingResumeSeekSec >= ResumeRules.MIN_SAVE_SECONDS && curItem != null && ResumeRules.isTrackable(curItem.kind)) {
+                        val targetSec = if (durMs > 15_000L) {
+                            minOf(pendingResumeSeekSec, (durMs / 1000.0) - ResumeRules.END_CLEAR_MARGIN_SECONDS).coerceAtLeast(0.0)
+                        } else {
+                            pendingResumeSeekSec
+                        }
+                        pendingResumeSeekSec = 0.0
+                        if (targetSec >= ResumeRules.MIN_SAVE_SECONDS) {
+                            controller?.seekTo((targetSec * 1000.0).toLong())
+                            _state.value = _state.value.copy(currentTimeSeconds = targetSec)
+                        }
+                    } else {
+                        pendingResumeSeekSec = 0.0
+                    }
                     reconnectAttempt = 0
                     autoSkipCount = 0
-                    _state.value.currentItem?.uid?.let { markStreamHealthy(it) }
+                    curItem?.uid?.let { markStreamHealthy(it) }
                     _state.value = _state.value.copy(
                         isBuffering = false,
                         isReconnecting = false,
-                        durationSeconds = if (durMs > 0L && _state.value.currentItem?.kind != PlayableKind.LIVE) durMs / 1000.0 else _state.value.durationSeconds,
+                        durationSeconds = if (durMs > 0L && curItem?.kind != PlayableKind.LIVE) durMs / 1000.0 else _state.value.durationSeconds,
                         errorMessage = null
                     )
                 }
@@ -323,6 +378,14 @@ class PlayerController(
         startItemPlayback(item)
     }
 
+    fun playShuffled(items: List<PlayableItem>) {
+        val clean = items.filter { it.uid.isNotBlank() && it.kind != PlayableKind.AD }
+        if (clean.isEmpty()) return
+        val shuffled = clean.shuffled()
+        _state.value = _state.value.copy(shuffle = true)
+        playItem(shuffled.first(), shuffled)
+    }
+
     fun playItem(item: PlayableItem, newQueue: List<PlayableItem>? = null) {
         if (_state.value.isAdLocked) return
         cancelAdTimers()
@@ -437,16 +500,21 @@ class PlayerController(
         sentQuartiles.clear()
         cancelAdTimers()
 
+        val savedResume = if (ResumeRules.isTrackable(item.kind)) resumeStore.getPosition(item.uid) else 0.0
+        pendingResumeSeekSec = if (savedResume >= ResumeRules.MIN_SAVE_SECONDS) savedResume else 0.0
+        lastResumeSaveMs = 0L
+
         _state.value = _state.value.copy(
             currentItem = item,
             isBuffering = true,
             isReconnecting = isReconnect,
-            currentTimeSeconds = 0.0,
+            currentTimeSeconds = pendingResumeSeekSec,
             durationSeconds = if (item.kind == PlayableKind.LIVE) 0.0 else (item.durationSeconds ?: 0).toDouble(),
             errorMessage = null
         )
 
         if (item.kind != PlayableKind.AD) {
+            persistSessionSnapshot()
             scope.launch(Dispatchers.IO) {
                 dao.insertRecent(RecentEntity(uid = item.uid, payloadJson = gson.toJson(item)))
             }
@@ -606,6 +674,14 @@ class PlayerController(
             return
         }
 
+        if (ResumeRules.isTrackable(item.kind)) {
+            scope.launch(Dispatchers.IO) { resumeStore.remove(item.uid) }
+        }
+        if (_state.value.sleepAtEndOfTrack) {
+            _state.value = _state.value.copy(sleepAtEndOfTrack = false, isPlaying = false)
+            showStreamNotice("تایمر خواب فعال شد و پخش متوقف گردید.", 3500L)
+            return
+        }
         if (_state.value.repeatMode == RepeatModeState.ONE) {
             controller?.seekTo(0L)
             controller?.play()
@@ -733,11 +809,15 @@ class PlayerController(
     }
 
     fun togglePlay() {
-        val mc = controller ?: return
         val item = _state.value.currentItem ?: return
+        val mc = controller
+        if (mc == null) {
+            startItemPlayback(item)
+            return
+        }
         if (mc.isPlaying) {
             mc.pause()
-        } else if (item.kind == PlayableKind.LIVE) {
+        } else if (item.kind == PlayableKind.LIVE || mc.currentMediaItem == null) {
             startItemPlayback(item)
         } else {
             mc.play()
@@ -799,6 +879,16 @@ class PlayerController(
         _state.value = _state.value.copy(currentTimeSeconds = clamped)
     }
 
+    fun skipBy(deltaSeconds: Double) {
+        val cur = _state.value.currentItem ?: return
+        if (cur.kind == PlayableKind.LIVE || cur.kind == PlayableKind.AD) return
+        val maxDur = _state.value.durationSeconds
+        val target = (_state.value.currentTimeSeconds + deltaSeconds).let {
+            if (maxDur > 0.0) it.coerceIn(0.0, maxDur) else it.coerceAtLeast(0.0)
+        }
+        seekTo(target)
+    }
+
     fun toggleShuffle() {
         _state.value = _state.value.copy(shuffle = !_state.value.shuffle)
     }
@@ -822,10 +912,10 @@ class PlayerController(
     fun setSleepTimer(minutes: Int?) {
         sleepJob?.cancel()
         if (minutes == null) {
-            _state.value = _state.value.copy(sleepSecondsLeft = null)
+            _state.value = _state.value.copy(sleepSecondsLeft = null, sleepAtEndOfTrack = false)
             return
         }
-        _state.value = _state.value.copy(sleepSecondsLeft = minutes * 60)
+        _state.value = _state.value.copy(sleepSecondsLeft = minutes * 60, sleepAtEndOfTrack = false)
         sleepJob = scope.launch {
             var left = minutes * 60
             while (left > 0) {
@@ -838,10 +928,74 @@ class PlayerController(
         }
     }
 
+    fun setSleepAtEndOfTrack(enabled: Boolean) {
+        if (enabled) {
+            sleepJob?.cancel()
+            _state.value = _state.value.copy(sleepSecondsLeft = null, sleepAtEndOfTrack = true)
+        } else {
+            _state.value = _state.value.copy(sleepAtEndOfTrack = false)
+        }
+    }
+
     fun addToQueue(item: PlayableItem) {
+        if (item.kind == PlayableKind.AD) return
         val q = _state.value.queue
-        if (q.any { it.uid == item.uid }) return
-        _state.value = _state.value.copy(queue = q + item)
+        if (q.any { it.uid == item.uid }) {
+            showStreamNotice("این قطعه در صف پخش وجود دارد.", 2200L)
+            return
+        }
+        val nextIdx = if (q.isEmpty()) 0 else _state.value.currentIndex
+        _state.value = _state.value.copy(queue = q + item, currentIndex = nextIdx)
+        persistSessionSnapshot()
+        showStreamNotice("«${item.title}» به صف پخش اضافه شد.", 2200L)
+    }
+
+    fun playNext(item: PlayableItem) {
+        if (item.kind == PlayableKind.AD) return
+        val q = _state.value.queue
+        if (q.isEmpty()) {
+            _state.value = _state.value.copy(queue = listOf(item), currentIndex = 0)
+            persistSessionSnapshot()
+            showStreamNotice("«${item.title}» به‌عنوان قطعه بعدی پخش می‌شود.", 2400L)
+            return
+        }
+        val curIdx = _state.value.currentIndex.coerceIn(0, q.lastIndex)
+        val existingIdx = q.indexOfFirst { it.uid == item.uid }
+        if (existingIdx == curIdx) return
+        val copy = q.filterNot { it.uid == item.uid }.toMutableList()
+        val adjustedCurIdx = if (existingIdx in 0 until curIdx) curIdx - 1 else curIdx
+        copy.add((adjustedCurIdx + 1).coerceIn(0, copy.size), item)
+        _state.value = _state.value.copy(queue = copy, currentIndex = adjustedCurIdx)
+        persistSessionSnapshot()
+        showStreamNotice("«${item.title}» به‌عنوان قطعه بعدی پخش می‌شود.", 2400L)
+    }
+
+    fun moveQueueItem(fromIdx: Int, toIdx: Int) {
+        val q = _state.value.queue
+        if (fromIdx !in q.indices || toIdx !in q.indices || fromIdx == toIdx) return
+        val copy = q.toMutableList()
+        val moved = copy.removeAt(fromIdx)
+        copy.add(toIdx, moved)
+        val cur = _state.value.currentIndex
+        val nextCur = when {
+            cur == fromIdx -> toIdx
+            fromIdx < cur && toIdx >= cur -> cur - 1
+            fromIdx > cur && toIdx <= cur -> cur + 1
+            else -> cur
+        }
+        _state.value = _state.value.copy(queue = copy, currentIndex = nextCur)
+        persistSessionSnapshot()
+    }
+
+    fun clearQueue() {
+        val cur = _state.value.currentItem
+        if (cur != null && cur.kind != PlayableKind.AD) {
+            _state.value = _state.value.copy(queue = listOf(cur), currentIndex = 0)
+        } else {
+            _state.value = _state.value.copy(queue = emptyList(), currentIndex = -1)
+        }
+        persistSessionSnapshot()
+        showStreamNotice("صف پخش پاک‌سازی شد.", 2200L)
     }
 
     fun removeFromQueue(index: Int) {
@@ -850,6 +1004,7 @@ class PlayerController(
         val next = q.toMutableList().apply { removeAt(index) }
         val nextIdx = if (index < _state.value.currentIndex) maxOf(0, _state.value.currentIndex - 1) else _state.value.currentIndex
         _state.value = _state.value.copy(queue = next, currentIndex = nextIdx)
+        persistSessionSnapshot()
     }
 
     private fun startTicker() {
@@ -866,6 +1021,15 @@ class PlayerController(
                         currentTimeSeconds = posSec,
                         durationSeconds = durSec
                     )
+                    if (ResumeRules.isTrackable(cur.kind) && mc.isPlaying) {
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastResumeSaveMs >= 4000L) {
+                            lastResumeSaveMs = nowMs
+                            scope.launch(Dispatchers.IO) {
+                                resumeStore.saveProgress(cur, posSec, durSec)
+                            }
+                        }
+                    }
                     if (cur.kind == PlayableKind.AD && !cur.telemetryToken.isNullOrBlank() && durSec > 0.0) {
                         val pct = (posSec / durSec) * 100.0
                         listOf(25, 50, 75, 100).forEach { mark ->

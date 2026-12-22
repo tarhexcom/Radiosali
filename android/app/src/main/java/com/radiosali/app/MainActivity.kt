@@ -1,6 +1,7 @@
 package com.radiosali.app
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -12,21 +13,26 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.radiosali.app.domain.util.DeepLinkTarget
+import com.radiosali.app.domain.util.ShareAndDeepLinks
 import com.radiosali.app.ui.RadiosaliApp
 import com.radiosali.app.ui.theme.RadiosaliTheme
 import com.radiosali.app.ui.viewmodel.MainViewModel
 
 class MainActivity : ComponentActivity() {
+    private val pendingDeepLink = mutableStateOf<DeepLinkTarget?>(null)
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingDeepLink.value = ShareAndDeepLinks.parseDeepLink(intent?.data)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -40,6 +46,13 @@ class MainActivity : ComponentActivity() {
             val isDark by viewModel.isDarkTheme.collectAsStateWithLifecycle()
             val language by viewModel.language.collectAsStateWithLifecycle()
             val layoutDirection = if (language == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr
+            val deepLink by pendingDeepLink
+
+            LaunchedEffect(deepLink) {
+                val target = deepLink ?: return@LaunchedEffect
+                viewModel.handleDeepLink(target)
+                pendingDeepLink.value = null
+            }
 
             LaunchedEffect(isDark) {
                 enableEdgeToEdge(
@@ -65,6 +78,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        ShareAndDeepLinks.parseDeepLink(intent.data)?.let {
+            pendingDeepLink.value = it
         }
     }
 }

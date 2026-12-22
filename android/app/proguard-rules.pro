@@ -50,6 +50,11 @@
     <init>(...);
 }
 
+# Local Gson-serialized session, resume, and library backup models
+-keep class com.radiosali.app.data.local.SavedPlaybackSession { *; }
+-keep class com.radiosali.app.data.local.ResumeEntry { *; }
+-keep class com.radiosali.app.domain.util.RadiosaliLibraryBackup { *; }
+
 # Ignore benign warnings from transitive dependencies
 -dontwarn okhttp3.**
 -dontwarn okio.**
