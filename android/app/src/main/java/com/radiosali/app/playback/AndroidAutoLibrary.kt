@@ -343,7 +343,7 @@ class AndroidAutoLibrary(private val app: RadiosaliApplication) {
         val channels = runCatching {
             val resp = api.getChannelsRaw("live")
             if (resp.isSuccessful) {
-                LiveChannelParser.parseChannelsResponse(resp.body()?.string().orEmpty())
+                LiveChannelParser.parseResponse(resp.body()?.string().orEmpty())
             } else emptyList()
         }.getOrDefault(emptyList()).ifEmpty {
             loadCatalogSnapshot()?.liveChannels.orEmpty()
@@ -419,7 +419,7 @@ class AndroidAutoLibrary(private val app: RadiosaliApplication) {
             runCatching {
                 val resp = api.getChannelsRaw("playlist", "popular", 1)
                 if (resp.isSuccessful) {
-                    LiveChannelParser.parseChannelsResponse(resp.body()?.string().orEmpty())
+                    LiveChannelParser.parseResponse(resp.body()?.string().orEmpty())
                 } else emptyList()
             }.getOrDefault(emptyList())
         }
