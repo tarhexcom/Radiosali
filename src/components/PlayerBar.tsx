@@ -73,8 +73,11 @@ export const PlayerBar: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile Floating Mini Player (positioned cleanly above floating bottom navigation) */}
-      <div className="lg:hidden fixed bottom-[72px] left-3 right-3 z-30 rounded-2xl bg-white/95 dark:bg-[#161A23]/95 backdrop-blur-xl border border-[#EEEEF2] dark:border-zinc-800 shadow-[0_8px_28px_rgba(34,36,43,0.10)] overflow-hidden">
+      {/* Mobile Floating Mini Player (strictly LTR, positioned cleanly above floating bottom navigation) */}
+      <div
+        dir="ltr"
+        className="lg:hidden fixed bottom-[72px] left-3 right-3 z-30 rounded-2xl bg-white/95 dark:bg-[#161A23]/95 backdrop-blur-xl border border-[#EEEEF2] dark:border-zinc-800 shadow-[0_8px_28px_rgba(34,36,43,0.10)] overflow-hidden"
+      >
         {!isLive && (
           <div className="h-[2.5px] w-full bg-[#EEEEF2] dark:bg-zinc-800" dir="ltr">
             <div
@@ -87,7 +90,7 @@ export const PlayerBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsNowPlayingOpen(true)}
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-right cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
           >
             <Artwork
               src={currentItem.coverUrl}
@@ -161,15 +164,18 @@ export const PlayerBar: React.FC = () => {
               aria-label="قطعه بعدی"
               className="min-h-[40px] min-w-[36px] flex items-center justify-center text-[#22242B] dark:text-zinc-200 cursor-pointer"
             >
-              <SkipBack className="w-4 h-4" />
+              <SkipForward className="w-4 h-4" />
             </button>
           )}
         </div>
       </div>
 
-      {/* Desktop Studio Player Bar */}
-      <div className="hidden lg:flex fixed bottom-0 left-0 right-0 z-40 h-20 bg-white/95 dark:bg-[#11141B]/95 backdrop-blur-xl border-t border-[#EEEEF2] dark:border-zinc-800/90 px-6 items-center justify-between gap-6 shadow-[0_-4px_24px_rgba(34,36,43,0.04)]">
-        {/* Right Zone (RTL start): Track info */}
+      {/* Desktop Studio Player Bar (strictly LTR) */}
+      <div
+        dir="ltr"
+        className="hidden lg:flex fixed bottom-0 left-0 right-0 z-40 h-20 bg-white/95 dark:bg-[#11141B]/95 backdrop-blur-xl border-t border-[#EEEEF2] dark:border-zinc-800/90 px-6 items-center justify-between gap-6 shadow-[0_-4px_24px_rgba(34,36,43,0.04)]"
+      >
+        {/* Left Zone (LTR start): Track info */}
         <div className="flex items-center gap-3.5 w-[28%] min-w-0">
           <button
             type="button"
@@ -192,7 +198,7 @@ export const PlayerBar: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsNowPlayingOpen(true)}
-              className="block w-full text-right text-sm font-extrabold text-[#22242B] dark:text-zinc-100 truncate hover:text-[#39C9AD] transition-colors cursor-pointer"
+              className="block w-full text-left text-sm font-extrabold text-[#22242B] dark:text-zinc-100 truncate hover:text-[#39C9AD] transition-colors cursor-pointer"
             >
               {currentItem.title}
             </button>
@@ -273,7 +279,7 @@ export const PlayerBar: React.FC = () => {
                 aria-label="قطعه قبلی"
                 className="p-2 rounded-full text-[#22242B] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
-                <SkipForward className="w-4 h-4" />
+                <SkipBack className="w-4 h-4" />
               </button>
             )}
 
@@ -299,7 +305,7 @@ export const PlayerBar: React.FC = () => {
                 aria-label="قطعه بعدی"
                 className="p-2 rounded-full text-[#22242B] dark:text-zinc-300 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
-                <SkipBack className="w-4 h-4" />
+                <SkipForward className="w-4 h-4" />
               </button>
             )}
 

@@ -835,17 +835,29 @@ fun ChannelBannerCard(
     }
 
     if (layout == "wide") {
+        val useRetroWide = isLive || isParentPlaylist(channel)
+        val retroWideSpec = if (useRetroWide) resolveRetroBannerSpec(channel, isLive = isLive) else null
+
         Box(
             modifier = modifier
                 .fillMaxWidth()
                 .height(CardMetrics.WideHeight)
-                .shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(0.12f))
+                .shadow(6.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(0.10f))
                 .clip(RoundedCornerShape(24.dp))
-                .background(bgBrush)
-                .border(if (isActive) 2.dp else 1.dp, if (isActive) RadiosaliColors.MintPrimary else Color.White.copy(0.10f), RoundedCornerShape(24.dp))
+                .background(if (useRetroWide && retroWideSpec != null) retroWideSpec.paperColor else Color.Transparent)
+                .then(if (useRetroWide) Modifier else Modifier.background(bgBrush))
+                .border(
+                    if (isActive) 2.dp else 1.dp,
+                    if (isActive) RadiosaliColors.MintPrimary
+                    else if (useRetroWide) Color(0xFFE0D6BF)
+                    else Color.White.copy(0.10f),
+                    RoundedCornerShape(24.dp)
+                )
                 .clickable { onClick() }
         ) {
-            if (!channel.bannerUrl.isNullOrBlank()) {
+            if (useRetroWide) {
+                RetroBannerBackground(channel = channel, modifier = Modifier.matchParentSize(), isLive = isLive)
+            } else if (!channel.bannerUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = channel.bannerUrl,
                     contentDescription = channel.name,
@@ -875,25 +887,40 @@ fun ChannelBannerCard(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        ArtworkImage(
-                            channel.bannerUrl,
-                            channel.name,
-                            Modifier
-                                .size(60.dp)
-                                .border(1.dp, Color.White.copy(0.15f), RoundedCornerShape(16.dp)),
-                            RoundedCornerShape(16.dp)
-                        )
+                        if (!useRetroWide) {
+                            ArtworkImage(
+                                channel.bannerUrl,
+                                channel.name,
+                                Modifier
+                                    .size(60.dp)
+                                    .border(1.dp, Color.White.copy(0.15f), RoundedCornerShape(16.dp)),
+                                RoundedCornerShape(16.dp)
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 if (isLive) {
-                                    Icon(Icons.Rounded.Radio, null, tint = palette.accent, modifier = Modifier.size(14.dp))
-                                    Text("پخش زنده", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    val liveTint = if (useRetroWide && retroWideSpec != null) retroWideSpec.accentColor else palette.accent
+                                    Icon(Icons.Rounded.Radio, null, tint = liveTint, modifier = Modifier.size(14.dp))
+                                    Text("پخش زنده", color = liveTint, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                                 }
                                 channel.style?.let {
-                                    Text("· $it", color = Color.White.copy(0.78f), fontSize = 11.sp, maxLines = 1)
+                                    Text(
+                                        "· $it",
+                                        color = if (useRetroWide) Color(0xFF4A3D31) else Color.White.copy(0.78f),
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
                                 }
                             }
-                            Text(channel.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                channel.name,
+                                color = if (useRetroWide) RetroInkColor else Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
@@ -918,17 +945,17 @@ fun ChannelBannerCard(
                     }
                 }
 
-                HorizontalDivider(color = Color.White.copy(0.12f))
+                HorizontalDivider(color = if (useRetroWide) RetroInkColor.copy(0.14f) else Color.White.copy(0.12f))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                        if (isPlaying) LiveEqualizerBars(color = RadiosaliColors.TealSecondary, barHeight = 13.dp)
+                        if (isPlaying) LiveEqualizerBars(color = if (useRetroWide) RadiosaliColors.MintDark else RadiosaliColors.TealSecondary, barHeight = 13.dp)
                         Text(
                             text = channel.description ?: palette.tagline,
-                            color = Color.White.copy(0.80f),
+                            color = if (useRetroWide) Color(0xFF3B3027) else Color.White.copy(0.80f),
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -936,9 +963,9 @@ fun ChannelBannerCard(
                     }
                     Text(
                         text = if (isPlaying) "در حال پخش" else "شنیدن",
-                        color = Color.White.copy(0.85f),
+                        color = if (useRetroWide) RetroInkColor.copy(0.82f) else Color.White.copy(0.85f),
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -946,7 +973,10 @@ fun ChannelBannerCard(
         return
     }
 
-    // Compact Banner Card (matches web 16:10 visual banner header + clean unboxed footer metadata)
+    // Compact Banner Card (unified vintage retro poster for live radio channels & parent playlists)
+    val useRetroPoster = isLive || isParentPlaylist(channel)
+    val retroSpec = if (useRetroPoster) resolveRetroBannerSpec(channel, isLive = isLive) else null
+
     RsCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -957,9 +987,12 @@ fun ChannelBannerCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.6f)
-                .background(bgBrush)
+                .background(if (useRetroPoster && retroSpec != null) retroSpec.paperColor else Color.Transparent)
+                .then(if (useRetroPoster) Modifier else Modifier.background(bgBrush))
         ) {
-            if (!channel.bannerUrl.isNullOrBlank()) {
+            if (useRetroPoster) {
+                RetroBannerBackground(channel = channel, modifier = Modifier.fillMaxSize(), isLive = isLive)
+            } else if (!channel.bannerUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = channel.bannerUrl,
                     contentDescription = channel.name,
@@ -984,18 +1017,19 @@ fun ChannelBannerCard(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = if (isLive) "رادیو زنده"
                         else if (subCount > 0) "${LyricsParser.formatPersianCount(subCount)} زیرمجموعه"
                         else channel.style ?: "پلی‌لیست",
-                        color = palette.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        color = if (useRetroPoster && retroSpec != null) retroSpec.accentColor else palette.accent,
+                        fontSize = 10.sp,
+                        fontWeight = if (useRetroPoster) FontWeight.ExtraBold else FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     if (isLive) {
                         Box(
@@ -1019,7 +1053,7 @@ fun ChannelBannerCard(
                     } else if (isRecent) {
                         Surface(
                             shape = CircleShape,
-                            color = RadiosaliColors.MintPrimary.copy(alpha = 0.92f)
+                            color = RadiosaliColors.MintPrimary
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1031,12 +1065,17 @@ fun ChannelBannerCard(
                             }
                         }
                     } else if (subCount > 0) {
-                        Icon(Icons.Rounded.FolderCopy, null, tint = Color.White.copy(0.82f), modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Rounded.FolderCopy,
+                            null,
+                            tint = if (useRetroPoster) RetroInkColor.copy(alpha = 0.6f) else Color.White.copy(0.82f),
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
                 Text(
                     text = channel.name,
-                    color = Color.White,
+                    color = if (useRetroPoster) RetroInkColor else Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,

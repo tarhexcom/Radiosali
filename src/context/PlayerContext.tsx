@@ -1,4 +1,5 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, createContext } from 'react';
+import Hls from 'hls.js';
 import {
   clearOfflineCache,
   deleteFromOfflineCache,
@@ -140,6 +141,7 @@ function getCandidateUrls(item: PlayableItem): string[] {
 
 export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const candidatesRef = useRef<string[]>([]);
   const candidateIdxRef = useRef<number>(0);
   const playTokenRef = useRef<number>(0);
@@ -305,12 +307,24 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const destroyHls = useCallback(() => {
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.destroy();
+      } catch {
+        // ignore cleanup error
+      }
+      hlsRef.current = null;
+    }
+  }, []);
+
   const startPlayback = useCallback(
     (item: PlayableItem) => {
       const audio = audioRef.current;
       if (!audio) return;
 
       clearStallWatchdog();
+      destroyHls();
       revokeActiveBlob();
       isUnlockingRef.current = false;
       adQuartilesRef.current = {};
@@ -328,12 +342,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         recordRecentPlaylist(item.channelSlug);
       }
 
-      const beginWithUrls = (urls: string[]) => {
+      const beginWithUrls = (rawUrls: string[]) => {
         if (playTokenRef.current !== token) return;
-        candidatesRef.current = urls;
+        const isHttpsPage =
+          typeof window !== 'undefined' && window.location.protocol === 'https:';
+        const urls = isHttpsPage
+          ? rawUrls.filter((u) => !u.toLowerCase().startsWith('http://'))
+          : rawUrls;
+        const finalUrls = urls.length > 0 ? urls : rawUrls;
+
+        candidatesRef.current = finalUrls;
         candidateIdxRef.current = 0;
 
-        if (urls.length === 0) {
+        if (finalUrls.length === 0) {
           setIsBuffering(false);
           setIsPlaying(false);
           setErrorMessage('لینک پخش صوتی برای این مورد یافت نشد.');
@@ -343,21 +364,83 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const tryCandidate = (idx: number) => {
           if (playTokenRef.current !== token) return;
           candidateIdxRef.current = idx;
+          destroyHls();
           audio.pause();
           audio.muted = isMuted;
           audio.volume = isMuted ? 0 : volume;
-          audio.src = urls[idx];
+          const targetUrl = finalUrls[idx];
           audio.playbackRate = item.kind === 'live' ? 1 : playbackRate;
 
           clearStallWatchdog();
-          if (idx + 1 < urls.length) {
-            stallTimerRef.current = window.setTimeout(() => {
-              if (playTokenRef.current === token && audio.readyState < 3 && !audio.paused) {
+          stallTimerRef.current = window.setTimeout(() => {
+            if (playTokenRef.current !== token) return;
+            if (audio.readyState < 3) {
+              destroyHls();
+              if (idx + 1 < finalUrls.length) {
                 tryCandidate(idx + 1);
+              } else {
+                setIsBuffering(false);
+                setIsPlaying(false);
+                setErrorMessage('امکان اتصال به این استریم در حال حاضر وجود ندارد.');
               }
-            }, 6500);
+            }
+          }, idx + 1 < finalUrls.length ? 6500 : 12000);
+
+          const isHlsUrl = /\.m3u8(\?|$)/i.test(targetUrl);
+          if (isHlsUrl && !audio.canPlayType('application/vnd.apple.mpegurl') && Hls.isSupported()) {
+            const hls = new Hls({
+              enableWorker: true,
+              lowLatencyMode: false,
+              backBufferLength: 30,
+            });
+            hlsRef.current = hls;
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (playTokenRef.current !== token) return;
+              audio
+                .play()
+                .then(() => {
+                  if (playTokenRef.current !== token) return;
+                  clearStallWatchdog();
+                  setIsPlaying(true);
+                  setIsBuffering(false);
+                })
+                .catch((err) => {
+                  if (playTokenRef.current !== token) return;
+                  clearStallWatchdog();
+                  if (err?.name === 'AbortError') return;
+                  if (err?.name === 'NotAllowedError') {
+                    setIsBuffering(false);
+                    setIsPlaying(false);
+                    setErrorMessage('برای شروع پخش، دوباره دکمه پخش را لمس کنید.');
+                  } else if (idx + 1 < finalUrls.length) {
+                    tryCandidate(idx + 1);
+                  } else {
+                    setIsBuffering(false);
+                    setIsPlaying(false);
+                    setErrorMessage('امکان پخش این استریم در حال حاضر وجود ندارد.');
+                  }
+                });
+            });
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+              if (playTokenRef.current !== token) return;
+              if (data.fatal) {
+                clearStallWatchdog();
+                destroyHls();
+                if (idx + 1 < finalUrls.length) {
+                  tryCandidate(idx + 1);
+                } else {
+                  setIsBuffering(false);
+                  setIsPlaying(false);
+                  setErrorMessage('امکان پخش این استریم در حال حاضر وجود ندارد.');
+                }
+              }
+            });
+            hls.loadSource(targetUrl);
+            hls.attachMedia(audio);
+            return;
           }
 
+          audio.src = targetUrl;
           audio
             .play()
             .then(() => {
@@ -374,8 +457,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 setIsBuffering(false);
                 setIsPlaying(false);
                 setErrorMessage('برای شروع پخش، دوباره دکمه پخش را لمس کنید.');
-              } else if (idx + 1 < urls.length) {
+              } else if (idx + 1 < finalUrls.length) {
                 tryCandidate(idx + 1);
+              } else {
+                setIsBuffering(false);
+                setIsPlaying(false);
+                setErrorMessage('امکان پخش این استریم در حال حاضر وجود ندارد.');
               }
             });
         };
@@ -407,7 +494,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       beginWithUrls(remoteUrls);
     },
-    [clearStallWatchdog, isMuted, playbackRate, recordRecent, recordRecentPlaylist, revokeActiveBlob, volume]
+    [clearStallWatchdog, destroyHls, isMuted, playbackRate, recordRecent, recordRecentPlaylist, revokeActiveBlob, volume]
   );
 
   const getDueAdKind = useCallback((): 'commercial' | 'voleh' | null => {
@@ -457,7 +544,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       slug: string,
       pending: { type: 'direct'; item: PlayableItem } | { type: 'queueIndex'; index: number } | { type: 'live'; item: PlayableItem },
       fallbackStart: () => void,
-      forcePreRoll = false
+      forcePreRoll = false,
+      alwaysLiveVoleh = false
     ) => {
       const isPlayingAdNow = (): boolean => currentItemRef.current?.kind === 'ad';
       // Never overlap two ads or trigger concurrent ad-break requests
@@ -483,19 +571,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       let preferredKind: 'voleh' | 'commercial' | undefined;
       if (forcePreRoll) {
-        if (!policy || policy.enabled === false || (!policy.opening_ad && !policy.pre_roll)) {
-          fallbackStart();
-          return;
-        }
-        const preKey = `radiosali_preroll_done_${slug}`;
-        try {
-          if (policy.pre_roll_once_per_session !== false && sessionStorage.getItem(preKey) === '1') {
+        if (!alwaysLiveVoleh) {
+          if (!policy || policy.enabled === false || (!policy.opening_ad && !policy.pre_roll)) {
             fallbackStart();
             return;
           }
-          sessionStorage.setItem(preKey, '1');
-        } catch {
-          // ignore
+          const preKey = `radiosali_preroll_done_${slug}`;
+          try {
+            if (policy.pre_roll_once_per_session !== false && sessionStorage.getItem(preKey) === '1') {
+              fallbackStart();
+              return;
+            }
+            sessionStorage.setItem(preKey, '1');
+          } catch {
+            // ignore
+          }
         }
         preferredKind = 'voleh';
       } else if (pending.type === 'live') {
@@ -569,6 +659,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
 
+      if (item.kind === 'live') {
+        const livePolicySlug = item.channelSlug || defaultPolicySlugRef.current || 'pop';
+        void tryInsertAdBreakThen(
+          livePolicySlug,
+          { type: 'live', item },
+          () => startPlayback(item),
+          true,
+          true
+        );
+        return;
+      }
+
       const policySlug = item.channelSlug || defaultPolicySlugRef.current;
       const hadPreviousTrack = currentItemRef.current !== null;
       if (hadPreviousTrack) {
@@ -630,6 +732,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           channel.slug,
           { type: 'live', item: enriched },
           () => startPlayback(enriched),
+          true,
           true
         );
       } catch (err) {
@@ -711,7 +814,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     setErrorMessage(null);
-    if (item.kind === 'live' && item.channelSlug) {
+    if (item.kind === 'live') {
       startPlayback(item);
       return;
     }
@@ -1215,6 +1318,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return () => {
       clearStallWatchdog();
+      destroyHls();
+      destroyHls();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('playing', onPlaying);

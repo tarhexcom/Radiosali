@@ -80,6 +80,20 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /\/international-radios\.json(\?.*)?$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'international-radios-cache',
+                expiration: {
+                  maxEntries: 2,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
           ],
         },
         devOptions: {

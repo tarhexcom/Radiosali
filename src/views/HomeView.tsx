@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -23,7 +23,6 @@ import {
   MEDIA_GRID_CLASS,
   MEDIA_RAIL_ITEM_CLASS,
   MediaCard,
-  PLAYLIST_GRID_CLASS,
   PLAYLIST_RAIL_ITEM_CLASS,
 } from '../components/MediaCard';
 import { TrackRow } from '../components/TrackRow';
@@ -158,7 +157,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   featuredTracks,
   recentTracks,
   popularTracks,
-  albums,
   artists,
   genres,
   podcasts,
@@ -181,6 +179,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   } = usePlayer();
 
   const [heroIdx, setHeroIdx] = useState(0);
+  const [playlistRailPaused, setPlaylistRailPaused] = useState(false);
+  const [artistsRailPaused, setArtistsRailPaused] = useState(false);
   const playlistsRailRef = useRef<HTMLDivElement | null>(null);
   const liveRailRef = useRef<HTMLDivElement | null>(null);
   const artistsRailRef = useRef<HTMLDivElement | null>(null);
@@ -221,17 +221,76 @@ export const HomeView: React.FC<HomeViewProps> = ({
     });
   }, [playlists, recentPlaylistRank]);
 
-  const carouselPlaylists = useMemo(() => parentPlaylists.slice(0, 12), [parentPlaylists]);
+  const carouselPlaylists = useMemo(() => parentPlaylists, [parentPlaylists]);
 
-  const spotlightHubs = useMemo(() => {
-    const hubs = parentPlaylists.filter((p) => (p.children_count || 0) > 0 || p.has_children);
-    return (hubs.length >= 2 ? hubs : parentPlaylists).slice(0, 2);
-  }, [parentPlaylists]);
+  // Gentle auto-slide for the single-row Home playlists carousel (pauses on hover/touch/reduced motion)
+  useEffect(() => {
+    if (playlistRailPaused || carouselPlaylists.length <= 1) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const el = playlistsRailRef.current;
+      if (!el) return;
+      const maxScroll = el.scrollWidth - el.clientWidth;
+      if (maxScroll <= 16) return;
+      const step = 288;
+      if (isFa) {
+        // In RTL browsers, scrollLeft starts at 0 and moves negative toward -maxScroll
+        const nextLeft = el.scrollLeft - step;
+        if (Math.abs(nextLeft) >= maxScroll - 8) {
+          el.scrollTo({ left: 0, behavior: 'smooth' });
+        } else {
+          el.scrollBy({ left: -step, behavior: 'smooth' });
+        }
+      } else {
+        const nextLeft = el.scrollLeft + step;
+        if (nextLeft >= maxScroll - 8) {
+          el.scrollTo({ left: 0, behavior: 'smooth' });
+        } else {
+          el.scrollBy({ left: step, behavior: 'smooth' });
+        }
+      }
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [carouselPlaylists.length, isFa, playlistRailPaused]);
 
-  const shelfPlaylists = useMemo(() => {
-    const spotlightIds = new Set(spotlightHubs.map((h) => h.id));
-    return parentPlaylists.filter((p) => !spotlightIds.has(p.id)).slice(0, 8);
-  }, [parentPlaylists, spotlightHubs]);
+  // Gentle auto-slide for the single-row Featured Artists carousel (pauses on hover/touch/reduced motion)
+  useEffect(() => {
+    if (artistsRailPaused || artists.length <= 1) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const el = artistsRailRef.current;
+      if (!el) return;
+      const maxScroll = el.scrollWidth - el.clientWidth;
+      if (maxScroll <= 16) return;
+      const step = 160;
+      if (isFa) {
+        const nextLeft = el.scrollLeft - step;
+        if (Math.abs(nextLeft) >= maxScroll - 8) {
+          el.scrollTo({ left: 0, behavior: 'smooth' });
+        } else {
+          el.scrollBy({ left: -step, behavior: 'smooth' });
+        }
+      } else {
+        const nextLeft = el.scrollLeft + step;
+        if (nextLeft >= maxScroll - 8) {
+          el.scrollTo({ left: 0, behavior: 'smooth' });
+        } else {
+          el.scrollBy({ left: step, behavior: 'smooth' });
+        }
+      }
+    }, 4200);
+    return () => window.clearInterval(timer);
+  }, [artists.length, isFa, artistsRailPaused]);
 
   const cleanGenres = useMemo(
     () => genres.filter((g) => g.name && !g.name.toLowerCase().startsWith('lang:')).slice(0, 8),
@@ -587,7 +646,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <div
             ref={playlistsRailRef}
-            className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar items-stretch"
+            onMouseEnter={() => setPlaylistRailPaused(true)}
+            onMouseLeave={() => setPlaylistRailPaused(false)}
+            onTouchStart={() => setPlaylistRailPaused(true)}
+            onTouchEnd={() => setPlaylistRailPaused(false)}
+            onFocusCapture={() => setPlaylistRailPaused(true)}
+            onBlurCapture={() => setPlaylistRailPaused(false)}
+            className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scroll-smooth snap-x snap-mandatory no-scrollbar items-stretch"
           >
             {carouselPlaylists.map((pl) => {
               const isRecentPl = recentPlaylistRank.has(pl.slug);
@@ -609,46 +674,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               );
             })}
           </div>
-
-          {spotlightHubs.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-              {spotlightHubs.map((hub) => (
-                <ChannelBannerCard
-                  key={`spot-${hub.id}`}
-                  channel={hub}
-                  layout="spotlight"
-                  onClick={() =>
-                    onOpenDetail({
-                      type: 'playlist',
-                      slug: hub.slug,
-                      title: hub.name,
-                      channel: hub,
-                    })
-                  }
-                />
-              ))}
-            </div>
-          )}
-
-          {shelfPlaylists.length > 0 && (
-            <div className={PLAYLIST_GRID_CLASS}>
-              {shelfPlaylists.map((pl) => (
-                <ChannelBannerCard
-                  key={pl.id}
-                  channel={pl}
-                  isRecent={recentPlaylistRank.has(pl.slug)}
-                  onClick={() =>
-                    onOpenDetail({
-                      type: 'playlist',
-                      slug: pl.slug,
-                      title: pl.name,
-                      channel: pl,
-                    })
-                  }
-                />
-              ))}
-            </div>
-          )}
         </section>
       )}
 
@@ -663,35 +688,77 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Recommended Albums (2-Column Mobile -> 5-Column Desktop Floating Cards) */}
-      {albums.length > 0 && (
-        <section className="space-y-4">
+      {/* Featured Artists Single-Row Smooth Carousel (Replaced Albums section) */}
+      {artists.length > 0 && (
+        <section
+          aria-label={isFa ? 'خوانندگان برگزیده' : 'Featured Artists'}
+          className="space-y-4"
+        >
           <div className="flex items-center justify-between gap-4">
             <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
-              {isFa ? 'آلبوم‌های پیشنهادی' : 'Recommended Albums'}
+              {isFa ? 'خوانندگان برگزیده' : 'Featured Artists'}
             </h2>
-            <button
-              type="button"
-              onClick={() => onNavigateExplore('albums')}
-              className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span>{isFa ? 'همه آلبوم‌ها' : 'All Albums'}</span>
-              <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden md:flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => scrollRail(artistsRailRef, 'prev')}
+                  aria-label="قبلی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollRail(artistsRailRef, 'next')}
+                  aria-label="بعدی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateExplore('artists')}
+                className="min-h-[38px] px-2 text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>{isFa ? 'همه خوانندگان' : 'All Artists'}</span>
+                <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+              </button>
+            </div>
           </div>
 
-          <div className={MEDIA_GRID_CLASS}>
-            {albums.slice(0, 5).map((alb) => (
-              <MediaCard
-                key={alb.id}
-                image={alb.image_url}
-                title={alb.title}
-                subtitle={alb.artists?.[0]?.name || 'آلبوم'}
-                showPlayButton
+          <div
+            ref={artistsRailRef}
+            onMouseEnter={() => setArtistsRailPaused(true)}
+            onMouseLeave={() => setArtistsRailPaused(false)}
+            onTouchStart={() => setArtistsRailPaused(true)}
+            onTouchEnd={() => setArtistsRailPaused(false)}
+            onFocusCapture={() => setArtistsRailPaused(true)}
+            onBlurCapture={() => setArtistsRailPaused(false)}
+            className="flex gap-4 sm:gap-5 overflow-x-auto pb-2 scroll-smooth snap-x snap-mandatory no-scrollbar"
+          >
+            {artists.slice(0, 18).map((artist) => (
+              <button
+                key={artist.id}
+                type="button"
                 onClick={() =>
-                  onOpenDetail({ type: 'album', slug: alb.slug, title: alb.title })
+                  onOpenDetail({ type: 'artist', slug: artist.slug, title: artist.name })
                 }
-              />
+                className="group w-28 sm:w-32 shrink-0 snap-start text-center space-y-2.5 cursor-pointer"
+              >
+                <div className="p-0.5 rounded-full ring-2 ring-[#EEEEF2] dark:ring-zinc-800 group-hover:ring-[#39C9AD] transition-colors shadow-[0_6px_18px_rgba(34,36,43,0.06)]">
+                  <Artwork
+                    src={artist.image_url}
+                    alt={artist.name}
+                    className="w-full aspect-square group-hover:scale-[1.03] transition-transform duration-200"
+                    rounded="rounded-full"
+                  />
+                </div>
+                <p className="text-xs sm:text-sm font-bold text-[#22242B] dark:text-zinc-100 group-hover:text-[#39C9AD] transition-colors truncate">
+                  {artist.name}
+                </p>
+              </button>
             ))}
           </div>
         </section>
@@ -863,7 +930,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
 
-      {/* Wide Central Ad Banner Slot Between Playlists & Artists */}
+      {/* Wide Central Ad Banner Slot */}
       {bannerSlots.home_mid_wide?.enabled && (
         <section aria-label={isFa ? 'بنر میانی صفحه نخست' : 'Mid-page Banner Slot'}>
           <BannerSlot
@@ -871,70 +938,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             layout="wide"
             onNavigateTab={onNavigateTab}
           />
-        </section>
-      )}
-
-      {/* Trending Artists Rail */}
-      {artists.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100">
-              {isFa ? 'هنرمندان محبوب' : 'Trending Artists'}
-            </h2>
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="hidden md:flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => scrollRail(artistsRailRef, 'prev')}
-                  aria-label="قبلی"
-                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollRail(artistsRailRef, 'next')}
-                  aria-label="بعدی"
-                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateExplore('artists')}
-                className="text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>{isFa ? 'همه هنرمندان' : 'All Artists'}</span>
-                <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
-              </button>
-            </div>
-          </div>
-
-          <div ref={artistsRailRef} className="flex gap-5 overflow-x-auto pb-2 no-scrollbar">
-            {artists.slice(0, 14).map((artist) => (
-              <button
-                key={artist.id}
-                type="button"
-                onClick={() =>
-                  onOpenDetail({ type: 'artist', slug: artist.slug, title: artist.name })
-                }
-                className="group w-28 sm:w-32 shrink-0 text-center space-y-2.5 cursor-pointer"
-              >
-                <div className="p-0.5 rounded-full ring-2 ring-[#EEEEF2] dark:ring-zinc-800 group-hover:ring-[#39C9AD] transition-colors">
-                  <Artwork
-                    src={artist.image_url}
-                    alt={artist.name}
-                    className="w-full aspect-square group-hover:scale-[1.03] transition-transform duration-200"
-                    rounded="rounded-full"
-                  />
-                </div>
-                <p className="text-xs sm:text-sm font-bold text-[#22242B] dark:text-zinc-100 truncate">
-                  {artist.name}
-                </p>
-              </button>
-            ))}
-          </div>
         </section>
       )}
 

@@ -22,9 +22,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.radiosali.app.domain.model.PlayableItem
@@ -314,93 +316,97 @@ fun FullPlayerSheet(
                                     }
                                 }
                             } else {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Slider(
-                                        value = state.currentTimeSeconds.toFloat(),
-                                        onValueChange = { if (!state.isAdLocked) onSeek(it.toDouble()) },
-                                        valueRange = 0f..state.durationSeconds.coerceAtLeast(1.0).toFloat(),
-                                        enabled = !state.isAdLocked,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = RadiosaliColors.MintPrimary,
-                                            activeTrackColor = RadiosaliColors.MintPrimary,
-                                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Slider(
+                                            value = state.currentTimeSeconds.toFloat(),
+                                            onValueChange = { if (!state.isAdLocked) onSeek(it.toDouble()) },
+                                            valueRange = 0f..state.durationSeconds.coerceAtLeast(1.0).toFloat(),
+                                            enabled = !state.isAdLocked,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = RadiosaliColors.MintPrimary,
+                                                activeTrackColor = RadiosaliColors.MintPrimary,
+                                                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                                            )
                                         )
-                                    )
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(LyricsParser.formatDuration(state.currentTimeSeconds.toInt()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(LyricsParser.formatDuration(state.durationSeconds.toInt()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(LyricsParser.formatDuration(state.currentTimeSeconds.toInt()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(LyricsParser.formatDuration(state.durationSeconds.toInt()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
                             }
 
-                            // Primary Transport Controls
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = onToggleShuffle,
-                                    enabled = !state.isAdLocked && !isLive,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (state.shuffle) palette.mintSoftBg else Color.Transparent)
+                            // Primary Transport Controls (strictly LTR)
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Shuffle,
-                                        contentDescription = "تصادفی",
-                                        tint = if (state.shuffle) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(onClick = onPrev, enabled = !state.isAdLocked && !isLive) {
-                                    Icon(
-                                        Icons.Rounded.SkipPrevious,
-                                        contentDescription = "قبلی",
-                                        tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = onTogglePlay,
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .shadow(12.dp, CircleShape, ambientColor = RadiosaliColors.MintPrimary.copy(0.4f))
-                                        .clip(CircleShape)
-                                        .background(RadiosaliColors.MintPrimary)
-                                ) {
-                                    if (state.isBuffering) {
-                                        CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.5.dp)
-                                    } else {
+                                    IconButton(
+                                        onClick = onToggleShuffle,
+                                        enabled = !state.isAdLocked && !isLive,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (state.shuffle) palette.mintSoftBg else Color.Transparent)
+                                    ) {
                                         Icon(
-                                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = "پخش / توقف",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(34.dp)
+                                            Icons.Rounded.Shuffle,
+                                            contentDescription = "تصادفی",
+                                            tint = if (state.shuffle) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                }
-                                IconButton(onClick = onNext, enabled = !state.isAdLocked && !isLive) {
-                                    Icon(
-                                        Icons.Rounded.SkipNext,
-                                        contentDescription = "بعدی",
-                                        tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = onCycleRepeat,
-                                    enabled = !state.isAdLocked && !isLive,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (state.repeatMode != RepeatModeState.OFF) palette.mintSoftBg else Color.Transparent)
-                                ) {
-                                    Icon(
-                                        imageVector = if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                        contentDescription = "تکرار",
-                                        tint = if (state.repeatMode != RepeatModeState.OFF) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    IconButton(onClick = onPrev, enabled = !state.isAdLocked && !isLive) {
+                                        Icon(
+                                            Icons.Rounded.SkipPrevious,
+                                            contentDescription = "قبلی",
+                                            tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onTogglePlay,
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .shadow(12.dp, CircleShape, ambientColor = RadiosaliColors.MintPrimary.copy(0.4f))
+                                            .clip(CircleShape)
+                                            .background(RadiosaliColors.MintPrimary)
+                                    ) {
+                                        if (state.isBuffering) {
+                                            CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.5.dp)
+                                        } else {
+                                            Icon(
+                                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = "پخش / توقف",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = onNext, enabled = !state.isAdLocked && !isLive) {
+                                        Icon(
+                                            Icons.Rounded.SkipNext,
+                                            contentDescription = "بعدی",
+                                            tint = if (!state.isAdLocked && !isLive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(0.4f),
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onCycleRepeat,
+                                        enabled = !state.isAdLocked && !isLive,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (state.repeatMode != RepeatModeState.OFF) palette.mintSoftBg else Color.Transparent)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                            contentDescription = "تکرار",
+                                            tint = if (state.repeatMode != RepeatModeState.OFF) RadiosaliColors.MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
 

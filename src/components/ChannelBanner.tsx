@@ -1,8 +1,9 @@
-import React from 'react';
-import { ChevronLeft, Clock3, FolderKanban, Loader2, Pause, Play, Radio, Shuffle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronUp, Clock3, FolderKanban, Loader2, Pause, Play, Radio, Shuffle } from 'lucide-react';
 import type { RadioChannel } from '../types/radio';
 import { formatPersianCount } from '../utils/lyrics';
 import { Artwork } from './Artwork';
+import { getRetroBannerSpec, isParentPlaylist, RetroBannerVisual } from './RetroBannerArt';
 
 type MotifKind = 'waves' | 'vinyl' | 'horizon' | 'rosette' | 'kinetics' | 'lattice' | 'prisms';
 
@@ -495,6 +496,9 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
   }
 
   if (layout === 'wide') {
+    const useRetroWide = isLive || isParentPlaylist(channel);
+    const retroWideSpec = useRetroWide ? getRetroBannerSpec(channel, isLive) : null;
+
     return (
       <div
         role="button"
@@ -506,57 +510,98 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
             onClick();
           }
         }}
-        className={`group relative w-full h-[172px] overflow-hidden rounded-3xl border transition-all cursor-pointer flex flex-col justify-between p-5 bg-gradient-to-br ${theme.gradient} ${
-          isActive
-            ? 'border-[#39C9AD] ring-2 ring-[#39C9AD]/40 shadow-lg shadow-[#39C9AD]/15'
-            : 'border-white/10 hover:border-[#39C9AD]/50'
+        className={`group relative w-full h-[176px] overflow-hidden rounded-3xl border transition-all cursor-pointer flex flex-col justify-between p-5 ${
+          useRetroWide
+            ? isActive
+              ? 'border-[#39C9AD] ring-2 ring-[#39C9AD]/45 shadow-lg shadow-[#39C9AD]/15'
+              : 'border-[#E0D6BF] dark:border-white/15 hover:border-[#39C9AD]/60 shadow-[0_6px_22px_rgba(38,28,21,0.08)]'
+            : `bg-gradient-to-br ${theme.gradient} ${
+                isActive
+                  ? 'border-[#39C9AD] ring-2 ring-[#39C9AD]/40 shadow-lg shadow-[#39C9AD]/15'
+                  : 'border-white/10 hover:border-[#39C9AD]/50'
+              }`
         }`}
+        style={useRetroWide && retroWideSpec ? { backgroundColor: retroWideSpec.paperHex } : undefined}
       >
-        {/* Blended real artwork backdrop */}
-        {channel.banner_url && (
-          <div className="absolute inset-0 opacity-30 group-hover:opacity-40 transition-opacity">
-            <img
-              src={channel.banner_url}
-              alt=""
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
+        {useRetroWide ? (
+          <>
+            <div className="absolute inset-0">
+              <RetroBannerVisual
+                channel={channel}
+                isLive={isLive}
+                className="group-hover:scale-[1.03] transition-transform duration-300"
+              />
+            </div>
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background: retroWideSpec
+                  ? `linear-gradient(to left, ${retroWideSpec.scrimHex}F2 0%, ${retroWideSpec.scrimHex}D2 48%, transparent 82%)`
+                  : undefined,
+              }}
             />
-            <div className="absolute inset-0 bg-gradient-to-l from-[#0B0D11]/95 via-[#0B0D11]/75 to-[#0B0D11]/45" />
-          </div>
-        )}
+          </>
+        ) : (
+          <>
+            {channel.banner_url && (
+              <div className="absolute inset-0 opacity-30 group-hover:opacity-40 transition-opacity">
+                <img
+                  src={channel.banner_url}
+                  alt=""
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-l from-[#0B0D11]/95 via-[#0B0D11]/75 to-[#0B0D11]/45" />
+              </div>
+            )}
 
-        <BannerMotifSvg
-          motif={theme.motif}
-          color={theme.accentHex}
-          className="absolute inset-y-0 left-0 w-64 h-full opacity-90"
-        />
+            <BannerMotifSvg
+              motif={theme.motif}
+              color={theme.accentHex}
+              className="absolute inset-y-0 left-0 w-64 h-full opacity-90"
+            />
+          </>
+        )}
 
         <div className="relative z-10 flex items-start justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <Artwork
-              src={channel.banner_url}
-              mosaic={channel.banner_covers}
-              alt={channel.name}
-              className="w-16 h-16 shrink-0 shadow-lg ring-1 ring-white/15"
-              rounded="rounded-2xl"
-            />
+            {!useRetroWide && (
+              <Artwork
+                src={channel.banner_url}
+                mosaic={channel.banner_covers}
+                alt={channel.name}
+                className="w-16 h-16 shrink-0 shadow-lg ring-1 ring-white/15"
+                rounded="rounded-2xl"
+              />
+            )}
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[11px] font-semibold">
+              <div className="flex items-center gap-2 text-[11px] font-bold">
                 {isLive && (
-                  <span className={`inline-flex items-center gap-1 ${theme.accentSoft}`}>
+                  <span
+                    className={`inline-flex items-center gap-1 ${useRetroWide ? '' : theme.accentSoft}`}
+                    style={useRetroWide && retroWideSpec ? { color: retroWideSpec.accentText } : undefined}
+                  >
                     <Radio className="w-3.5 h-3.5" />
                     <span>پخش زنده</span>
                   </span>
                 )}
                 {channel.style && (
                   <>
-                    {isLive && <span className="text-zinc-500" aria-hidden="true">·</span>}
-                    <span className="text-zinc-300">{channel.style}</span>
+                    {isLive && (
+                      <span className={useRetroWide ? 'text-[#261C15]/40' : 'text-zinc-500'} aria-hidden="true">
+                        ·
+                      </span>
+                    )}
+                    <span className={useRetroWide ? 'text-[#4A3D31]' : 'text-zinc-300'}>{channel.style}</span>
                   </>
                 )}
               </div>
-              <h2 className="text-lg font-extrabold text-white mt-0.5 truncate">
+              <h2
+                className={`text-lg sm:text-xl font-extrabold mt-0.5 truncate ${
+                  useRetroWide ? 'text-[#261C15]' : 'text-white'
+                }`}
+              >
                 {channel.name}
               </h2>
             </div>
@@ -581,26 +626,34 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
           </button>
         </div>
 
-        <div className="relative z-10 mt-4 pt-3 border-t border-white/10 flex items-center justify-between gap-3">
+        <div
+          className={`relative z-10 mt-4 pt-3 border-t flex items-center justify-between gap-3 ${
+            useRetroWide ? 'border-[#261C15]/12' : 'border-white/10'
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             {isPlaying && (
               <span className="inline-flex items-end gap-[2px] h-3.5 shrink-0" aria-hidden="true">
-                <span className="w-[2px] h-full bg-[#54D5BD] rounded-full eq-bar" />
+                <span className="w-[2px] h-full bg-[#28A88F] rounded-full eq-bar" />
                 <span
-                  className="w-[2px] h-full bg-[#54D5BD] rounded-full eq-bar"
+                  className="w-[2px] h-full bg-[#28A88F] rounded-full eq-bar"
                   style={{ animationDelay: '0.2s' }}
                 />
                 <span
-                  className="w-[2px] h-full bg-[#54D5BD] rounded-full eq-bar"
+                  className="w-[2px] h-full bg-[#28A88F] rounded-full eq-bar"
                   style={{ animationDelay: '0.4s' }}
                 />
               </span>
             )}
-            <p className="text-xs text-zinc-300 truncate">
+            <p className={`text-xs truncate font-medium ${useRetroWide ? 'text-[#3B3027]' : 'text-zinc-300'}`}>
               {nowPlayingText || channel.description || theme.tagline}
             </p>
           </div>
-          <span className="text-[11px] font-semibold text-zinc-300 shrink-0">
+          <span
+            className={`text-[11px] font-bold shrink-0 ${
+              useRetroWide ? 'text-[#261C15]/80' : 'text-zinc-300'
+            }`}
+          >
             {isPlaying ? 'در حال پخش' : 'شنیدن'}
           </span>
         </div>
@@ -608,7 +661,10 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
     );
   }
 
-  // Compact Banner Card (used for Parent & Child Playlists and Home live cards)
+  // Compact Banner Card (unified vintage retro poster for live radio channels & parent playlists)
+  const useRetroPoster = isLive || isParentPlaylist(channel);
+  const retroSpec = useRetroPoster ? getRetroBannerSpec(channel, isLive) : null;
+
   return (
     <button
       type="button"
@@ -620,30 +676,63 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
       }`}
     >
       {/* Bespoke 16:10 Visual Banner Header */}
-      <div className={`relative w-full aspect-[16/10] shrink-0 overflow-hidden bg-gradient-to-br ${theme.gradient}`}>
-        {hasRealArt && (
-          <div className="absolute inset-0">
-            <Artwork
-              src={channel.banner_url}
-              mosaic={channel.banner_covers}
-              alt={channel.name}
-              className="w-full h-full group-hover:scale-[1.04] transition-transform duration-300"
-              rounded="rounded-none"
+      <div
+        className={`relative w-full aspect-[16/10] shrink-0 overflow-hidden ${
+          useRetroPoster ? '' : `bg-gradient-to-br ${theme.gradient}`
+        }`}
+        style={useRetroPoster && retroSpec ? { backgroundColor: retroSpec.paperHex } : undefined}
+      >
+        {useRetroPoster ? (
+          <>
+            <div className="absolute inset-0">
+              <RetroBannerVisual
+                channel={channel}
+                isLive={isLive}
+                className="group-hover:scale-[1.04] transition-transform duration-300"
+              />
+            </div>
+            {/* Subtle color-matched vintage paper scrim on RTL text side so sunburst/swirl stays lively */}
+            <div
+              className="absolute inset-y-0 right-0 w-[62%] pointer-events-none"
+              style={{
+                background: retroSpec
+                  ? `linear-gradient(to left, ${retroSpec.scrimHex}E8 0%, ${retroSpec.scrimHex}A8 48%, transparent 100%)`
+                  : undefined,
+              }}
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/15" />
-          </div>
+          </>
+        ) : (
+          <>
+            {hasRealArt && (
+              <div className="absolute inset-0">
+                <Artwork
+                  src={channel.banner_url}
+                  mosaic={channel.banner_covers}
+                  alt={channel.name}
+                  className="w-full h-full group-hover:scale-[1.04] transition-transform duration-300"
+                  rounded="rounded-none"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/15" />
+              </div>
+            )}
+
+            <BannerMotifSvg
+              motif={theme.motif}
+              color={theme.accentHex}
+              className="absolute inset-0 w-full h-full opacity-95"
+            />
+          </>
         )}
 
-        <BannerMotifSvg
-          motif={theme.motif}
-          color={theme.accentHex}
-          className="absolute inset-0 w-full h-full opacity-95"
-        />
-
         {/* Banner Typography & Status inside banner */}
-        <div className="relative z-10 h-full p-3.5 flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2">
-            <span className={`text-[11px] font-bold truncate ${theme.accentSoft}`}>
+        <div className="relative z-10 h-full p-2.5 sm:p-3.5 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1.5 min-w-0">
+            <span
+              className={`text-[10px] sm:text-[11px] font-extrabold truncate ${
+                useRetroPoster ? '' : theme.accentSoft
+              }`}
+              style={useRetroPoster && retroSpec ? { color: retroSpec.accentText } : undefined}
+            >
               {isLive
                 ? 'رادیو زنده'
                 : subCount > 0
@@ -652,26 +741,34 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
             </span>
 
             {isLive ? (
-              <span className="w-8 h-8 rounded-full bg-[#39C9AD] text-white flex items-center justify-center shadow-md shrink-0">
+              <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#39C9AD] text-white flex items-center justify-center shadow-md shrink-0">
                 {isBuffering ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" />
                 ) : isPlaying ? (
-                  <Pause className="w-4 h-4 fill-white" />
+                  <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
                 ) : (
-                  <Play className="w-4 h-4 fill-white" />
+                  <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
                 )}
               </span>
             ) : isRecent ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#39C9AD]/90 text-white text-[10px] font-bold shrink-0">
-                <Clock3 className="w-3 h-3 shrink-0" />
+              <span className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-[#39C9AD] text-white text-[9px] sm:text-[10px] font-bold shrink-0">
+                <Clock3 className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
                 <span>اخیر</span>
               </span>
             ) : subCount > 0 ? (
-              <FolderKanban className="w-4 h-4 text-white/80 shrink-0" />
+              <FolderKanban
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                  useRetroPoster ? 'text-[#1F2430]/60' : 'text-white/80'
+                }`}
+              />
             ) : null}
           </div>
 
-          <p className="text-sm sm:text-[15px] leading-snug font-extrabold text-white truncate drop-shadow-sm">
+          <p
+            className={`text-[13px] sm:text-[15px] leading-snug font-extrabold truncate max-w-[78%] ${
+              useRetroPoster ? 'text-[#261C15]' : 'text-white drop-shadow-sm'
+            }`}
+          >
             {channel.name}
           </p>
         </div>
@@ -711,43 +808,103 @@ export const ChannelBannerHero: React.FC<ChannelBannerHeroProps> = ({
   const hasRealArt =
     Boolean(channel.banner_url) ||
     Boolean(channel.banner_covers && channel.banner_covers.length >= 4);
+  const descText = channel.description || theme.tagline;
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [descOverflowing, setDescOverflowing] = useState(false);
+  const descRef = useRef<HTMLParagraphElement | null>(null);
+
+  useEffect(() => {
+    setDescExpanded(false);
+    setDescOverflowing(false);
+  }, [channel.slug]);
+
+  useEffect(() => {
+    if (descExpanded) return;
+    const measure = () => {
+      const el = descRef.current;
+      if (!el) return;
+      setDescOverflowing(el.scrollHeight > el.clientHeight + 2);
+    };
+    measure();
+    const raf = window.requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measure);
+    };
+  }, [descExpanded, descText]);
+
+  const canExpandDesc = descOverflowing || descExpanded || descText.length > 120;
+  const useRetroHero = isParentPlaylist(channel);
+  const retroSpec = useRetroHero ? getRetroBannerSpec(channel) : null;
 
   return (
     <section
-      className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${theme.gradient} text-white min-h-[240px] sm:min-h-[270px] flex items-end shadow-xl`}
+      className={`relative overflow-hidden rounded-3xl min-h-[240px] sm:min-h-[270px] flex items-end shadow-lg ${
+        useRetroHero
+          ? 'text-[#261C15] border border-[#E0D6BF] dark:border-white/10'
+          : `bg-gradient-to-br ${theme.gradient} text-white`
+      }`}
+      style={useRetroHero && retroSpec ? { backgroundColor: retroSpec.paperHex } : undefined}
     >
-      {hasRealArt && (
-        <div className="absolute inset-0 opacity-45">
-          <Artwork
-            src={channel.banner_url}
-            mosaic={channel.banner_covers}
-            alt={channel.name}
-            className="w-full h-full"
-            rounded="rounded-none"
+      {useRetroHero ? (
+        <div className="absolute inset-0">
+          <RetroBannerVisual channel={channel} />
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: retroSpec
+                ? `linear-gradient(to left, ${retroSpec.scrimHex}ED 0%, ${retroSpec.scrimHex}C8 46%, transparent 82%)`
+                : undefined,
+            }}
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D11] via-[#0B0D11]/70 to-[#0B0D11]/30" />
-          <div className="absolute inset-0 bg-gradient-to-l from-[#0B0D11]/90 via-[#0B0D11]/45 to-transparent" />
+          <div
+            className="absolute inset-x-0 bottom-0 h-28 sm:hidden pointer-events-none"
+            style={{
+              background: retroSpec
+                ? `linear-gradient(to top, ${retroSpec.scrimHex}F2 0%, ${retroSpec.scrimHex}88 55%, transparent 100%)`
+                : undefined,
+            }}
+          />
         </div>
+      ) : (
+        <>
+          {hasRealArt && (
+            <div className="absolute inset-0 opacity-45">
+              <Artwork
+                src={channel.banner_url}
+                mosaic={channel.banner_covers}
+                alt={channel.name}
+                className="w-full h-full"
+                rounded="rounded-none"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D11] via-[#0B0D11]/70 to-[#0B0D11]/30" />
+              <div className="absolute inset-0 bg-gradient-to-l from-[#0B0D11]/90 via-[#0B0D11]/45 to-transparent" />
+            </div>
+          )}
+
+          <BannerMotifSvg
+            motif={theme.motif}
+            color={theme.accentHex}
+            className="absolute inset-y-0 left-0 w-96 h-full opacity-90"
+          />
+        </>
       )}
 
-      <BannerMotifSvg
-        motif={theme.motif}
-        color={theme.accentHex}
-        className="absolute inset-y-0 left-0 w-96 h-full opacity-90"
-      />
-
       <div className="relative z-10 w-full p-6 sm:p-8 flex flex-col sm:flex-row sm:items-end gap-6">
-        <div className="w-28 h-28 sm:w-36 sm:h-36 shrink-0">
-          <Artwork
-            src={channel.banner_url}
-            mosaic={channel.banner_covers}
-            alt={channel.name}
-            className="w-full h-full shadow-2xl ring-1 ring-white/15"
-            rounded="rounded-2xl"
-          />
-        </div>
+        {!useRetroHero && (
+          <div className="w-28 h-28 sm:w-36 sm:h-36 shrink-0">
+            <Artwork
+              src={channel.banner_url}
+              mosaic={channel.banner_covers}
+              alt={channel.name}
+              className="w-full h-full shadow-2xl ring-1 ring-white/15"
+              rounded="rounded-2xl"
+            />
+          </div>
+        )}
 
-        <div className="min-w-0 flex-1 space-y-2.5">
+        <div className="min-w-0 flex-1 space-y-2.5 max-w-2xl">
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
             {channel.parent && onOpenParent ? (
               <button
@@ -758,37 +915,91 @@ export const ChannelBannerHero: React.FC<ChannelBannerHeroProps> = ({
                 {channel.parent.name}
               </button>
             ) : (
-              <span className={theme.accentSoft}>
+              <span
+                className={useRetroHero ? 'font-extrabold' : theme.accentSoft}
+                style={useRetroHero && retroSpec ? { color: retroSpec.accentText } : undefined}
+              >
                 {childrenCount > 0 ? 'پلی‌لیست مادر' : 'پلی‌لیست اختصاصی'}
               </span>
             )}
             {channel.parent && <span className="text-zinc-500" aria-hidden="true">/</span>}
-            {channel.style && <span className="text-zinc-300 font-normal">{channel.style}</span>}
+            {channel.style && (
+              <span className={`font-normal ${useRetroHero ? 'text-[#4B4E57]' : 'text-zinc-300'}`}>
+                {channel.style}
+              </span>
+            )}
             {childrenCount > 0 && (
               <>
-                <span className="text-zinc-500" aria-hidden="true">·</span>
-                <span className="text-zinc-300 font-normal">
+                <span className={useRetroHero ? 'text-[#9A9587]' : 'text-zinc-500'} aria-hidden="true">·</span>
+                <span className={`font-normal ${useRetroHero ? 'text-[#4B4E57]' : 'text-zinc-300'}`}>
                   {formatPersianCount(childrenCount)} پلی‌لیست زیرمجموعه
                 </span>
               </>
             )}
             {tracksCount > 0 && (
               <>
-                <span className="text-zinc-500" aria-hidden="true">·</span>
-                <span className="text-zinc-300 font-normal">
+                <span className={useRetroHero ? 'text-[#9A9587]' : 'text-zinc-500'} aria-hidden="true">·</span>
+                <span className={`font-normal ${useRetroHero ? 'text-[#4B4E57]' : 'text-zinc-300'}`}>
                   {formatPersianCount(tracksCount)} قطعه
                 </span>
               </>
             )}
           </div>
 
-          <h1 className="text-2xl sm:text-4xl font-extrabold text-white [text-wrap:balance]">
+          <h1
+            className={`text-2xl sm:text-4xl font-extrabold [text-wrap:balance] ${
+              useRetroHero ? 'text-[#1E2028]' : 'text-white'
+            }`}
+          >
             {channel.name}
           </h1>
 
-          <p className="text-sm text-zinc-300 leading-relaxed max-w-2xl line-clamp-2">
-            {channel.description || theme.tagline}
-          </p>
+          <div className="max-w-2xl space-y-1">
+            <p
+              ref={descRef}
+              role={canExpandDesc ? 'button' : undefined}
+              tabIndex={canExpandDesc ? 0 : undefined}
+              aria-expanded={canExpandDesc ? descExpanded : undefined}
+              onClick={() => {
+                if (canExpandDesc) setDescExpanded((prev) => !prev);
+              }}
+              onKeyDown={(e) => {
+                if (canExpandDesc && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  setDescExpanded((prev) => !prev);
+                }
+              }}
+              className={`text-sm leading-relaxed whitespace-pre-line ${
+                useRetroHero ? 'text-[#3B3E47]' : 'text-zinc-200'
+              } ${descExpanded ? '' : 'line-clamp-2'} ${
+                canExpandDesc
+                  ? useRetroHero
+                    ? 'cursor-pointer hover:text-[#1E2028] transition-colors'
+                    : 'cursor-pointer hover:text-white transition-colors'
+                  : ''
+              }`}
+            >
+              {descText}
+            </p>
+            {canExpandDesc && (
+              <button
+                type="button"
+                onClick={() => setDescExpanded((prev) => !prev)}
+                className={`inline-flex items-center gap-1 text-xs font-bold transition-colors cursor-pointer ${
+                  useRetroHero
+                    ? 'text-[#0F766E] hover:text-[#1E2028]'
+                    : 'text-[#54D5BD] hover:text-white'
+                }`}
+              >
+                <span>{descExpanded ? 'بستن' : 'مشاهده کامل توضیحات'}</span>
+                {descExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                )}
+              </button>
+            )}
+          </div>
 
           {tracksCount > 0 && onPlayAll && onShufflePlay && (
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-2 w-full sm:w-auto">
@@ -803,7 +1014,11 @@ export const ChannelBannerHero: React.FC<ChannelBannerHeroProps> = ({
               <button
                 type="button"
                 onClick={onShufflePlay}
-                className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 backdrop-blur-md px-5 py-2.5 text-sm font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className={`min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  useRetroHero
+                    ? 'bg-[#1E2028]/8 hover:bg-[#1E2028]/14 border border-[#1E2028]/18 text-[#1E2028]'
+                    : 'bg-white/15 hover:bg-white/25 border border-white/25 backdrop-blur-md text-white'
+                }`}
               >
                 <Shuffle className="w-4 h-4 shrink-0" />
                 <span>پخش تصادفی</span>

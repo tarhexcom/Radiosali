@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, Loader2, Play, Shuffle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown, ChevronUp, Loader2, Play, Shuffle } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import {
   chapterToPlayable,
@@ -46,6 +46,9 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
   const [similarArtists, setSimilarArtists] = useState<RadioArtist[]>([]);
   const [artistTracksPage, setArtistTracksPage] = useState(1);
   const [artistTracksHasMore, setArtistTracksHasMore] = useState(false);
+  const [bioExpanded, setBioExpanded] = useState(false);
+  const [bioOverflowing, setBioOverflowing] = useState(false);
+  const bioRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,6 +61,8 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
     setSimilarArtists([]);
     setArtistTracksPage(1);
     setArtistTracksHasMore(false);
+    setBioExpanded(false);
+    setBioOverflowing(false);
     setDescription(null);
     setCoverUrl(null);
     setMosaic(undefined);
@@ -231,6 +236,25 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
     }
   };
 
+  useEffect(() => {
+    if (bioExpanded || !description) return;
+    const measure = () => {
+      const el = bioRef.current;
+      if (!el) return;
+      setBioOverflowing(el.scrollHeight > el.clientHeight + 2);
+    };
+    measure();
+    const raf = window.requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measure);
+    };
+  }, [bioExpanded, description, detailKey]);
+
+  const canExpandBio = Boolean(description && (bioOverflowing || bioExpanded || description.length > 140));
+  const expandLabel = detail.type === 'artist' ? 'مشاهده کامل بیوگرافی' : 'مشاهده کامل توضیحات';
+
   return (
     <div className="space-y-8">
       <button
@@ -285,9 +309,42 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
             </h1>
             {subtitle && <p className="text-sm text-[#9297A3] dark:text-zinc-400">{subtitle}</p>}
             {description && (
-              <p className="text-sm text-[#22242B]/80 dark:text-zinc-300 leading-relaxed max-w-2xl line-clamp-3">
-                {description}
-              </p>
+              <div className="max-w-2xl space-y-1.5">
+                <p
+                  ref={bioRef}
+                  role={canExpandBio ? 'button' : undefined}
+                  tabIndex={canExpandBio ? 0 : undefined}
+                  aria-expanded={canExpandBio ? bioExpanded : undefined}
+                  onClick={() => {
+                    if (canExpandBio) setBioExpanded((prev) => !prev);
+                  }}
+                  onKeyDown={(e) => {
+                    if (canExpandBio && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      setBioExpanded((prev) => !prev);
+                    }
+                  }}
+                  className={`text-sm text-[#22242B]/85 dark:text-zinc-300 leading-relaxed whitespace-pre-line ${
+                    bioExpanded ? '' : 'line-clamp-3'
+                  } ${canExpandBio ? 'cursor-pointer hover:text-[#22242B] dark:hover:text-white transition-colors' : ''}`}
+                >
+                  {description}
+                </p>
+                {canExpandBio && (
+                  <button
+                    type="button"
+                    onClick={() => setBioExpanded((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[#39C9AD] hover:text-[#28A88F] dark:hover:text-[#54D5BD] transition-colors cursor-pointer"
+                  >
+                    <span>{bioExpanded ? 'بستن' : expandLabel}</span>
+                    {bioExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                  </button>
+                )}
+              </div>
             )}
 
             {items.length > 0 && (

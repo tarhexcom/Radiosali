@@ -1,5 +1,6 @@
 package com.radiosali.app.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -65,6 +66,8 @@ fun DetailScreen(
     var albums by remember(route) { mutableStateOf<List<RadioAlbum>>(emptyList()) }
     var similarArtists by remember(route) { mutableStateOf<List<RadioArtist>>(emptyList()) }
     var error by remember(route) { mutableStateOf<String?>(null) }
+    var bioExpanded by remember(route) { mutableStateOf(false) }
+    var bioHasOverflow by remember(route, description) { mutableStateOf(false) }
 
     LaunchedEffect(route) {
         loading = true
@@ -218,13 +221,50 @@ fun DetailScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (!description.isNullOrBlank()) {
+                            if (!description.isNullOrBlank() && description!!.length <= 90 && !bioExpanded) {
                                 Text(
                                     description!!,
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (!description.isNullOrBlank() && (description!!.length > 90 || bioExpanded)) {
+                        val expandLabel = if (route is DetailRoute.Artist) "مشاهده کامل بیوگرافی" else "مشاهده کامل توضیحات"
+                        val canToggle = bioHasOverflow || bioExpanded || description!!.length > 110
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize()
+                                .then(
+                                    if (canToggle) Modifier.clickable { bioExpanded = !bioExpanded }
+                                    else Modifier
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = description!!,
+                                fontSize = 13.sp,
+                                lineHeight = 22.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
+                                overflow = if (bioExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                onTextLayout = { result ->
+                                    if (!bioExpanded) {
+                                        bioHasOverflow = result.hasVisualOverflow
+                                    }
+                                }
+                            )
+                            if (canToggle) {
+                                Text(
+                                    text = if (bioExpanded) "بستن" else expandLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RadiosaliColors.MintPrimary
                                 )
                             }
                         }

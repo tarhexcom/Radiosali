@@ -8,9 +8,9 @@ import { Artwork } from './Artwork';
  * - Square media cards (Albums, Recently Played, Podcasts, Audiobooks): p-3, aspect-square, rounded-xl art, fixed 42px two-line footer
  * - Track/Music rows: fixed 64px height
  */
-export const PLAYLIST_GRID_CLASS = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch';
-export const MEDIA_GRID_CLASS = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 items-stretch';
-export const PLAYLIST_RAIL_ITEM_CLASS = 'w-[256px] sm:w-[272px] shrink-0 snap-start';
+export const PLAYLIST_GRID_CLASS = 'grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 items-stretch';
+export const MEDIA_GRID_CLASS = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 items-stretch';
+export const PLAYLIST_RAIL_ITEM_CLASS = 'w-[252px] sm:w-[272px] shrink-0 snap-start';
 export const MEDIA_RAIL_ITEM_CLASS = 'w-[152px] sm:w-[164px] shrink-0 snap-start';
 
 interface MediaCardProps {

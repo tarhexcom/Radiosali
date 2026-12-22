@@ -200,6 +200,21 @@ class PlayerController(
             return
         }
 
+        if (item.kind == PlayableKind.LIVE) {
+            val liveSlug = item.channelSlug?.takeIf { it.isNotBlank() } ?: defaultPolicySlug.ifBlank { "pop" }
+            scope.launch {
+                tryInsertAdBreakThen(
+                    slug = liveSlug,
+                    pending = PendingAfterAd.Live(item),
+                    forcePreRoll = true,
+                    alwaysLiveVoleh = true
+                ) {
+                    startItemPlayback(item)
+                }
+            }
+            return
+        }
+
         val slug = item.channelSlug ?: defaultPolicySlug
         val hadPrevious = _state.value.currentItem != null
         if (hadPrevious) bumpAdCounters()
@@ -230,7 +245,8 @@ class PlayerController(
                 tryInsertAdBreakThen(
                     slug = channel.slug,
                     pending = PendingAfterAd.Live(playable),
-                    forcePreRoll = true
+                    forcePreRoll = true,
+                    alwaysLiveVoleh = true
                 ) {
                     startItemPlayback(playable)
                 }
@@ -435,6 +451,7 @@ class PlayerController(
         slug: String,
         pending: PendingAfterAd,
         forcePreRoll: Boolean,
+        alwaysLiveVoleh: Boolean = false,
         fallback: () -> Unit
     ) {
         // Never overlap two ads or trigger concurrent ad-break requests
@@ -458,15 +475,17 @@ class PlayerController(
 
         val preferredKind: String = when {
             forcePreRoll -> {
-                if (policy == null || !policy.enabled || (!policy.openingAd && !policy.preRoll)) {
-                    fallback()
-                    return
+                if (!alwaysLiveVoleh) {
+                    if (policy == null || !policy.enabled || (!policy.openingAd && !policy.preRoll)) {
+                        fallback()
+                        return
+                    }
+                    if (policy.preRollOncePerSession && slug in preRollDoneSlugs) {
+                        fallback()
+                        return
+                    }
+                    preRollDoneSlugs.add(slug)
                 }
-                if (policy.preRollOncePerSession && slug in preRollDoneSlugs) {
-                    fallback()
-                    return
-                }
-                preRollDoneSlugs.add(slug)
                 "voleh"
             }
             pending is PendingAfterAd.Live -> {

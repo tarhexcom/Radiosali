@@ -215,7 +215,11 @@ fun RadiosaliApp(
                         LiveRadioScreen(
                             channels = catalog.liveChannels,
                             playerState = playerState,
-                            onPlayLive = playerController::playLiveChannel
+                            likedIds = likedIds,
+                            onPlayLive = playerController::playLiveChannel,
+                            onPlayItem = { item -> playerController.playItem(item) },
+                            onTogglePlay = playerController::togglePlay,
+                            onToggleLike = viewModel::toggleLike
                         )
                     }
                     activeTab == AppTab.SPOKEN -> {
@@ -402,58 +406,64 @@ fun RadiosaliApp(
 
 @Composable
 private fun RadiosaliSplashOverlay(isDark: Boolean) {
-    val palette = MaterialTheme.radiosali
     val transition = rememberInfiniteTransition(label = "radiosaliSplash")
 
     val logoScale by transition.animateFloat(
         initialValue = 0.96f,
-        targetValue = 1.05f,
+        targetValue = 1.04f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
+            animation = tween(1800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "logoScale"
     )
-    val logoFloatY by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = -8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "logoFloatY"
-    )
-    val ripple1 by transition.animateFloat(
-        initialValue = 0f,
+    val logoAlpha by transition.animateFloat(
+        initialValue = 0.90f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ripple1"
-    )
-    val ripple2 = (ripple1 + 0.5f) % 1f
-    val glowAlpha by transition.animateFloat(
-        initialValue = 0.28f,
-        targetValue = 0.52f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
+            animation = tween(1800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "glowAlpha"
+        label = "logoAlpha"
     )
-    val barProgress by transition.animateFloat(
-        initialValue = -0.4f,
-        targetValue = 1.0f,
+    val innerHaloScale by transition.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 1.16f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(2100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "barProgress"
+        label = "innerHaloScale"
+    )
+    val innerHaloAlpha by transition.animateFloat(
+        initialValue = 0.18f,
+        targetValue = 0.36f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "innerHaloAlpha"
+    )
+    val outerHaloScale by transition.animateFloat(
+        initialValue = 1.04f,
+        targetValue = 1.28f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "outerHaloScale"
+    )
+    val outerHaloAlpha by transition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.22f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "outerHaloAlpha"
     )
 
-    val bg = if (isDark) Color(0xFF0B0D11) else Color(0xFFF7F8FA)
-    val cardBg = if (isDark) Color(0xFF13161D) else Color.White
+    val bg = if (isDark) Color(0xFF0B0D11) else Color(0xFFFFFFFF)
 
     Box(
         modifier = Modifier
@@ -461,16 +471,17 @@ private fun RadiosaliSplashOverlay(isDark: Boolean) {
             .background(bg),
         contentAlignment = Alignment.Center
     ) {
-        // Ambient mint/purple glow behind emblem
+        // Outer subtle breathing halo
         Box(
             modifier = Modifier
-                .size(320.dp)
-                .alpha(glowAlpha)
+                .size(340.dp)
+                .scale(outerHaloScale)
+                .alpha(outerHaloAlpha)
                 .background(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            RadiosaliColors.MintPrimary.copy(alpha = 0.40f),
-                            RadiosaliColors.PurpleAccent.copy(alpha = 0.24f),
+                            RadiosaliColors.PurpleAccent.copy(alpha = 0.38f),
+                            RadiosaliColors.MintPrimary.copy(alpha = 0.14f),
                             Color.Transparent
                         )
                     ),
@@ -478,101 +489,34 @@ private fun RadiosaliSplashOverlay(isDark: Boolean) {
                 )
         )
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-            modifier = Modifier.padding(horizontal = 24.dp)
-        ) {
-            // Logo badge with dual animated ripple rings
-            Box(
-                modifier = Modifier.size(164.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(144.dp)
-                        .scale(0.8f + ripple1 * 0.85f)
-                        .alpha((1f - ripple1) * 0.65f)
-                        .border(2.dp, RadiosaliColors.MintPrimary.copy(alpha = 0.65f), CircleShape)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(144.dp)
-                        .scale(0.8f + ripple2 * 0.85f)
-                        .alpha((1f - ripple2) * 0.55f)
-                        .border(2.dp, RadiosaliColors.PurpleAccent.copy(alpha = 0.60f), CircleShape)
-                )
-                Surface(
-                    shape = RoundedCornerShape(32.dp),
-                    color = cardBg,
-                    shadowElevation = if (isDark) 12.dp else 8.dp,
-                    modifier = Modifier
-                        .size(116.dp)
-                        .border(1.dp, palette.cardBorder, RoundedCornerShape(32.dp))
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize().padding(20.dp)
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.radiosali_logo),
-                            contentDescription = "radiosali",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .offset(y = logoFloatY.dp)
-                                .scale(logoScale)
+        // Inner subtle breathing halo
+        Box(
+            modifier = Modifier
+                .size(220.dp)
+                .scale(innerHaloScale)
+                .alpha(innerHaloAlpha)
+                .background(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            RadiosaliColors.MintPrimary.copy(alpha = 0.45f),
+                            RadiosaliColors.PurpleAccent.copy(alpha = 0.18f),
+                            Color.Transparent
                         )
-                    }
-                }
-            }
+                    ),
+                    shape = CircleShape
+                )
+        )
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    "radiosali",
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    "در حال آماده‌سازی دنیای شنیداری شما...",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            // Sleek animated progress bar
-            BoxWithConstraints(
-                modifier = Modifier
-                    .width(176.dp)
-                    .height(6.dp)
-                    .clip(CircleShape)
-                    .background(if (isDark) Color(0xFF1F2430) else Color(0xFFEEEEF2))
-            ) {
-                val trackW = maxWidth
-                val barW = trackW * 0.42f
-                Box(
-                    modifier = Modifier
-                        .width(barW)
-                        .fillMaxHeight()
-                        .offset(x = trackW * barProgress)
-                        .clip(CircleShape)
-                        .background(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    RadiosaliColors.MintPrimary,
-                                    RadiosaliColors.TealSecondary,
-                                    RadiosaliColors.PurpleAccent
-                                )
-                            )
-                        )
-                )
-            }
-        }
+        // Borderless transparent logo with slow gentle pulse, no text
+        Image(
+            painter = painterResource(id = R.drawable.radiosali_logo),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(116.dp)
+                .scale(logoScale)
+                .alpha(logoAlpha)
+        )
     }
 }
 

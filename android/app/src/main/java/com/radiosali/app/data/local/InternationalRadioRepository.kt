@@ -1,0 +1,242 @@
+package com.radiosali.app.data.local
+
+import android.content.Context
+import androidx.compose.ui.graphics.Color
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import com.radiosali.app.domain.model.PlayableItem
+import com.radiosali.app.domain.model.PlayableKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class InternationalRadioStation(
+    val id: String = "",
+    val n: String = "",
+    val u: String = "",
+    val a: String? = null,
+    val c: String = "XX",
+    val cn: String = "",
+    val l: String = "other",
+    val g: String = "pop",
+    val b: Int = 128,
+    val k: String = "MP3",
+    val v: Int = 0,
+    val f: String? = null
+)
+
+object InternationalRadioCatalog {
+    @Volatile
+    private var cached: List<InternationalRadioStation>? = null
+
+    val genreOrder = listOf(
+        "pop", "rock", "jazz", "classical", "electronic",
+        "ambient", "hiphop", "oldies", "news", "folk"
+    )
+
+    val genreLabels: Map<String, String> = mapOf(
+        "pop" to "پاپ",
+        "rock" to "راک",
+        "jazz" to "جاز",
+        "classical" to "کلاسیک",
+        "electronic" to "الکترونیک",
+        "ambient" to "آرامش و لانج",
+        "hiphop" to "هیپ‌هاپ و آراندبی",
+        "oldies" to "قدیمی و رترو",
+        "news" to "اخبار و گفتگو",
+        "folk" to "فولک و سنتی"
+    )
+
+    val languageLabels: Map<String, String> = mapOf(
+        "fa" to "فارسی",
+        "en" to "انگلیسی",
+        "de" to "آلمانی",
+        "fr" to "فرانسوی",
+        "es" to "اسپانیایی",
+        "it" to "ایتالیایی",
+        "tr" to "ترکی",
+        "ar" to "عربی",
+        "ru" to "روسی",
+        "pt" to "پرتغالی",
+        "nl" to "هلندی",
+        "ja" to "ژاپنی",
+        "pl" to "لهستانی",
+        "sv" to "سوئدی",
+        "el" to "یونانی",
+        "ko" to "کره‌ای",
+        "hi" to "هندی",
+        "zh" to "چینی",
+        "uk" to "اوکراینی",
+        "ro" to "رومانیایی",
+        "cs" to "چکی",
+        "no" to "نروژی",
+        "da" to "دانمارکی",
+        "fi" to "فنلاندی",
+        "hu" to "مجاری",
+        "other" to "سایر زبان‌ها"
+    )
+
+    val countryLabels: Map<String, String> = mapOf(
+        "IR" to "ایران",
+        "US" to "آمریکا",
+        "GB" to "بریتانیا",
+        "DE" to "آلمان",
+        "FR" to "فرانسه",
+        "IT" to "ایتالیا",
+        "ES" to "اسپانیا",
+        "TR" to "ترکیه",
+        "CA" to "کانادا",
+        "AU" to "استرالیا",
+        "NL" to "هلند",
+        "CH" to "سوئیس",
+        "AT" to "اتریش",
+        "SE" to "سوئد",
+        "NO" to "نروژ",
+        "DK" to "دانمارک",
+        "FI" to "فنلاند",
+        "BE" to "بلژیک",
+        "PT" to "پرتغال",
+        "PL" to "لهستان",
+        "RU" to "روسیه",
+        "UA" to "اوکراین",
+        "GR" to "یونان",
+        "JP" to "ژاپن",
+        "KR" to "کره جنوبی",
+        "CN" to "چین",
+        "IN" to "هند",
+        "BR" to "برزیل",
+        "MX" to "مکزیک",
+        "AR" to "آرژانتین",
+        "CO" to "کلمبیا",
+        "CL" to "شیلی",
+        "AE" to "امارات",
+        "SA" to "عربستان",
+        "EG" to "مصر",
+        "LB" to "لبنان",
+        "JO" to "اردن",
+        "KW" to "کویت",
+        "QA" to "قطر",
+        "TN" to "تونس",
+        "MA" to "مراکش",
+        "DZ" to "الجزایر",
+        "IQ" to "عراق",
+        "AF" to "افغانستان",
+        "HU" to "مجارستان",
+        "CZ" to "چک",
+        "RO" to "رومانی",
+        "BG" to "بلغارستان",
+        "IE" to "ایرلند",
+        "NZ" to "نیوزیلند",
+        "SG" to "سنگاپور",
+        "TH" to "تایلند",
+        "ID" to "اندونزی",
+        "PH" to "فیلیپین",
+        "ZA" to "آفریقای جنوبی",
+        "PE" to "پرو",
+        "VE" to "ونزوئلا",
+        "EC" to "اکوادور",
+        "UY" to "اروگوئه",
+        "CU" to "کوبا",
+        "DO" to "دومینیکن",
+        "RS" to "صربستان",
+        "HR" to "کرواسی",
+        "SK" to "اسلواکی",
+        "CY" to "قبرس",
+        "AZ" to "آذربایجان",
+        "AM" to "ارمنستان",
+        "GE" to "گرجستان",
+        "KZ" to "قزاقستان",
+        "PK" to "پاکستان",
+        "SY" to "سوریه",
+        "OM" to "عمان",
+        "BH" to "بحرین",
+        "MY" to "مالزی",
+        "VN" to "ویتنام",
+        "TW" to "تایوان",
+        "ET" to "اتیوپی",
+        "NG" to "نیجریه",
+        "KE" to "کنیا",
+        "LY" to "لیبی",
+        "XX" to "بین‌المللی"
+    )
+
+    private val monogramPalettes = listOf(
+        Color(0xFF1F7A6F) to Color(0xFFE6F6F3),
+        Color(0xFF5B47BE) to Color(0xFFEFECFC),
+        Color(0xFFB45309) to Color(0xFFFEF3C7),
+        Color(0xFF0369A1) to Color(0xFFE0F2FE),
+        Color(0xFFBE123C) to Color(0xFFFFE4E6),
+        Color(0xFF4338CA) to Color(0xFFE0E7FF),
+        Color(0xFF0F766E) to Color(0xFFCCFBF1),
+        Color(0xFF9A3412) to Color(0xFFFFEDD5)
+    )
+
+    fun getGenreLabel(code: String): String = genreLabels[code] ?: code
+
+    fun getLanguageLabel(code: String): String = languageLabels[code] ?: code
+
+    fun getCountryLabel(code: String, fallback: String = ""): String =
+        countryLabels[code] ?: fallback.takeIf { it.isNotBlank() } ?: code
+
+    fun getCountryFlag(code: String): String {
+        val cc = code.uppercase().trim()
+        if (cc.length != 2 || cc == "XX" || !cc.all { it in 'A'..'Z' }) return "🌐"
+        val first = 0x1F1E6 + (cc[0].code - 'A'.code)
+        val second = 0x1F1E6 + (cc[1].code - 'A'.code)
+        return String(Character.toChars(first)) + String(Character.toChars(second))
+    }
+
+    fun getMonogramColors(seed: String): Pair<Color, Color> {
+        var hash = 0
+        for (ch in seed) hash = hash * 31 + ch.code
+        val idx = kotlin.math.abs(hash) % monogramPalettes.size
+        return monogramPalettes[idx]
+    }
+
+    fun getInitials(name: String): String {
+        val cleaned = name.replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").trim()
+        val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
+        return when {
+            words.isEmpty() -> "FM"
+            words.size == 1 -> words[0].take(2).uppercase()
+            else -> "${words[0].first()}${words[1].first()}".uppercase()
+        }
+    }
+
+    fun toPlayable(station: InternationalRadioStation): PlayableItem {
+        val country = getCountryLabel(station.c, station.cn)
+        val genre = getGenreLabel(station.g)
+        val lang = getLanguageLabel(station.l)
+        return PlayableItem(
+            uid = "intl:${station.id}",
+            id = station.id,
+            kind = PlayableKind.LIVE,
+            title = station.n,
+            artist = "$country · $genre",
+            subtitle = "$country · $genre · $lang · ${station.b} kbps",
+            coverUrl = station.f?.takeIf { it.isNotBlank() },
+            url = station.u,
+            directUrl = station.u,
+            mirrors = station.a?.takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList(),
+            channelSlug = null,
+            channelName = country,
+            style = genre,
+            description = "$country · $genre · $lang · ${station.k} ${station.b} kbps"
+        )
+    }
+
+    suspend fun loadFromAssets(context: Context): List<InternationalRadioStation> {
+        cached?.let { return it }
+        return withContext(Dispatchers.IO) {
+            cached?.let { return@withContext it }
+            runCatching {
+                val json = context.assets.open("international_radios.json")
+                    .bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+                val type = object : TypeToken<List<InternationalRadioStation>>() {}.type
+                val parsed: List<InternationalRadioStation> = Gson().fromJson(json, type) ?: emptyList()
+                cached = parsed
+                parsed
+            }.getOrDefault(emptyList())
+        }
+    }
+}

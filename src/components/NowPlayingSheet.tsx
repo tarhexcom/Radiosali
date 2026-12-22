@@ -451,8 +451,8 @@ export const NowPlayingSheet: React.FC = () => {
               )}
             </div>
 
-            {/* Primary Transport Controls */}
-            <div className="w-full mt-5 flex items-center justify-between gap-2">
+            {/* Primary Transport Controls (strictly LTR) */}
+            <div dir="ltr" className="w-full mt-5 flex items-center justify-between gap-2">
               {!isLive && !isAd ? (
                 <button
                   type="button"
@@ -480,7 +480,7 @@ export const NowPlayingSheet: React.FC = () => {
                   {isSpoken ? (
                     <RotateCcw className="w-6 h-6" />
                   ) : (
-                    <SkipForward className="w-6 h-6" />
+                    <SkipBack className="w-6 h-6" />
                   )}
                 </button>
               )}
@@ -510,7 +510,7 @@ export const NowPlayingSheet: React.FC = () => {
                   {isSpoken ? (
                     <RotateCw className="w-6 h-6" />
                   ) : (
-                    <SkipBack className="w-6 h-6" />
+                    <SkipForward className="w-6 h-6" />
                   )}
                 </button>
               )}

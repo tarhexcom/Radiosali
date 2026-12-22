@@ -3,10 +3,16 @@ package com.radiosali.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -98,14 +104,34 @@ fun HomeScreen(
         if (recentPlaylistRank.isEmpty()) parents
         else parents.sortedBy { recentPlaylistRank[it.slug] ?: Int.MAX_VALUE }
     }
-    val carouselPlaylists = remember(parentPlaylists) { parentPlaylists.take(12) }
-    val spotlightHubs = remember(parentPlaylists) {
-        val hubs = parentPlaylists.filter { it.childrenCount > 0 || it.hub }
-        (if (hubs.size >= 2) hubs else parentPlaylists).take(2)
+    val carouselPlaylists = parentPlaylists
+    val playlistRailState = rememberLazyListState()
+    val playlistSnapFling = rememberSnapFlingBehavior(lazyListState = playlistRailState)
+
+    // Gentle auto-slide for single-row Home playlists carousel (pauses while user scrolls)
+    LaunchedEffect(carouselPlaylists.size, playlistRailState.isScrollInProgress) {
+        if (carouselPlaylists.size <= 1 || playlistRailState.isScrollInProgress) return@LaunchedEffect
+        while (true) {
+            delay(4500L)
+            if (playlistRailState.isScrollInProgress) continue
+            val nextIdx = (playlistRailState.firstVisibleItemIndex + 1) % carouselPlaylists.size
+            playlistRailState.animateScrollToItem(nextIdx)
+        }
     }
-    val shelfPlaylists = remember(parentPlaylists, spotlightHubs) {
-        val spotIds = spotlightHubs.map { it.id }.toSet()
-        parentPlaylists.filter { it.id !in spotIds }.take(6)
+
+    val featuredArtists = remember(catalog.artists) { catalog.artists.take(18) }
+    val artistsRailState = rememberLazyListState()
+    val artistsSnapFling = rememberSnapFlingBehavior(lazyListState = artistsRailState)
+
+    // Gentle auto-slide for single-row Featured Artists carousel (pauses while user scrolls)
+    LaunchedEffect(featuredArtists.size, artistsRailState.isScrollInProgress) {
+        if (featuredArtists.size <= 1 || artistsRailState.isScrollInProgress) return@LaunchedEffect
+        while (true) {
+            delay(4200L)
+            if (artistsRailState.isScrollInProgress) continue
+            val nextIdx = (artistsRailState.firstVisibleItemIndex + 1) % featuredArtists.size
+            artistsRailState.animateScrollToItem(nextIdx)
+        }
     }
     val palette = MaterialTheme.radiosali
     val cleanGenres = remember(catalog.genres) {
@@ -405,12 +431,16 @@ fun HomeScreen(
             }
         }
 
-        // 4. Featured Playlists Carousel + Spotlight Hubs (Promoted High on Home, Recently Played First)
+        // 4. Featured Playlists Single-Row Smooth Carousel (Recently Played First)
         if (parentPlaylists.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader("پلی‌لیست‌های برگزیده", "همه و زیرمجموعه‌ها") { onNavigateExplore(ExploreSection.PLAYLISTS) }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
+                    LazyRow(
+                        state = playlistRailState,
+                        flingBehavior = playlistSnapFling,
+                        horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)
+                    ) {
                         items(carouselPlaylists, key = { "rail-${it.id}" }) { pl ->
                             ChannelBannerCard(
                                 channel = pl,
@@ -418,26 +448,6 @@ fun HomeScreen(
                                 onClick = { onOpenDetail(DetailRoute.Playlist(pl.slug, pl.name, pl)) },
                                 modifier = Modifier.width(CardMetrics.PlaylistRailWidth)
                             )
-                        }
-                    }
-                    spotlightHubs.forEach { hub ->
-                        ChannelBannerCard(
-                            channel = hub,
-                            layout = "spotlight",
-                            onClick = { onOpenDetail(DetailRoute.Playlist(hub.slug, hub.name, hub)) }
-                        )
-                    }
-                    shelfPlaylists.chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
-                            pair.forEach { pl ->
-                                ChannelBannerCard(
-                                    channel = pl,
-                                    isRecent = pl.slug in recentPlaylistRank,
-                                    onClick = { onOpenDetail(DetailRoute.Playlist(pl.slug, pl.name, pl)) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -456,24 +466,47 @@ fun HomeScreen(
             }
         }
 
-        // 5. Recommended Albums (2-Column RsCard grid matching HomeView.tsx)
-        if (catalog.albums.isNotEmpty()) {
+        // 5. Featured Artists Single-Row Smooth Carousel (Replaced Albums section)
+        if (featuredArtists.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
-                    SectionHeader("آلبوم‌های پیشنهادی", "همه آلبوم‌ها") { onNavigateExplore(ExploreSection.ALBUMS) }
-                    catalog.albums.take(6).chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardMetrics.GridGap)) {
-                            pair.forEach { alb ->
-                                MediaSquareCard(
-                                    imageUrl = alb.imageUrl,
-                                    title = alb.title,
-                                    subtitle = alb.artists?.firstOrNull()?.name ?: "آلبوم",
-                                    showPlayButton = true,
-                                    onClick = { onOpenDetail(DetailRoute.Album(alb.slug, alb.title)) },
-                                    modifier = Modifier.weight(1f)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionHeader("خوانندگان برگزیده", "همه خوانندگان") { onNavigateExplore(ExploreSection.ARTISTS) }
+                    LazyRow(
+                        state = artistsRailState,
+                        flingBehavior = artistsSnapFling,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        items(featuredArtists, key = { "featured-artist-${it.id}" }) { art ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .clickable { onOpenDetail(DetailRoute.Artist(art.slug, art.name)) }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(92.dp)
+                                        .shadow(
+                                            elevation = if (palette.isDark) 6.dp else 4.dp,
+                                            shape = CircleShape,
+                                            ambientColor = palette.cardShadow,
+                                            spotColor = palette.cardShadow
+                                        )
+                                        .clip(CircleShape)
+                                        .border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                        .padding(2.dp)
+                                ) {
+                                    ArtworkImage(art.imageUrl, art.name, Modifier.fillMaxSize(), CircleShape)
+                                }
+                                Text(
+                                    text = art.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -654,37 +687,6 @@ fun HomeScreen(
         val midWide = catalog.bannerSlots["home_mid_wide"]
         if (midWide?.enabled == true) {
             item { BannerSlotCard(midWide, onNavigateTab, isWide = true) }
-        }
-
-        // 11. Trending Artists (Circular with subtle ring border matching HomeView.tsx)
-        if (catalog.artists.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionHeader("هنرمندان محبوب", "همه هنرمندان") { onNavigateExplore(ExploreSection.ARTISTS) }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        items(catalog.artists.take(14), key = { it.id }) { art ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .width(92.dp)
-                                    .clickable { onOpenDetail(DetailRoute.Artist(art.slug, art.name)) }
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(88.dp)
-                                        .clip(CircleShape)
-                                        .border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                        .padding(2.dp)
-                                ) {
-                                    ArtworkImage(art.imageUrl, art.name, Modifier.fillMaxSize(), CircleShape)
-                                }
-                                Text(art.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         // 12. Podcasts & Audiobooks (2-Column RsCard grid)

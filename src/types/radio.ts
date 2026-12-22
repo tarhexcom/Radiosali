@@ -88,6 +88,21 @@ export interface RadioChannel {
   children?: RadioChannel[];
 }
 
+export interface InternationalRadioStation {
+  id: string;
+  n: string;       // Station name
+  u: string;       // Primary HTTPS stream URL
+  a?: string;      // Optional alternate HTTPS stream URL
+  c: string;       // 2-letter ISO country code
+  cn: string;      // Country name
+  l: string;       // Normalized language code
+  g: string;       // Normalized genre key
+  b: number;       // Bitrate (kbps)
+  k: string;       // Codec (MP3/AAC/AAC+/OGG)
+  v: number;       // Popularity score (votes + clicks)
+  f?: string;      // Optional HTTPS favicon URL
+}
+
 export interface RadioTrack {
   id: number;
   title: string;

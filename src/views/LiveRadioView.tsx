@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Radio } from 'lucide-react';
 import { ChannelBannerCard } from '../components/ChannelBanner';
+import { InternationalRadioSection } from '../components/InternationalRadioSection';
 import { usePlayer } from '../context/PlayerContext';
 import type { RadioChannel } from '../types/radio';
 
@@ -36,7 +37,7 @@ export const LiveRadioView: React.FC<LiveRadioViewProps> = ({ channels }) => {
           کانال‌های رادیو زنده
         </h1>
         <p className="text-sm text-[#9297A3] dark:text-zinc-400">
-          هر کانال با بنر و حال‌وهوای اختصاصی خود — با یک لمس به استریم زنده متصل شوید.
+          موزیک بی نهایت با پخش رادیویی زنده رادیوسالی. با یک لمس به جریان مداوم موسیقی متصل شوید.
         </p>
       </header>
 
@@ -94,6 +95,8 @@ export const LiveRadioView: React.FC<LiveRadioViewProps> = ({ channels }) => {
           })}
         </div>
       )}
+
+      <InternationalRadioSection />
     </div>
   );
 };

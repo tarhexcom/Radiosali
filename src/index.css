@@ -104,65 +104,50 @@ input[type="range"].studio-slider:hover::-webkit-slider-thumb {
   animation: eqPulse 0.9s ease-in-out infinite;
 }
 
-/* Fullscreen animated splash screen effects */
-@keyframes rsSplashFloat {
+/* Fullscreen minimal transparent splash screen effects */
+@keyframes rsSplashPulse {
   0%, 100% {
-    transform: translateY(0) scale(1);
+    transform: scale(0.96);
+    opacity: 0.90;
   }
   50% {
-    transform: translateY(-7px) scale(1.045);
+    transform: scale(1.04);
+    opacity: 1;
   }
 }
 
-@keyframes rsSplashRipple {
-  0% {
-    transform: scale(0.76);
-    opacity: 0.62;
-  }
-  100% {
-    transform: scale(1.92);
-    opacity: 0;
-  }
-}
-
-@keyframes rsSplashGlow {
+@keyframes rsSplashHaloInner {
   0%, 100% {
-    transform: scale(0.92);
+    transform: scale(0.90);
+    opacity: 0.22;
+  }
+  50% {
+    transform: scale(1.16);
     opacity: 0.42;
   }
-  50% {
-    transform: scale(1.14);
-    opacity: 0.72;
-  }
 }
 
-@keyframes rsSplashBar {
-  0% {
-    transform: translateX(-110%);
+@keyframes rsSplashHaloOuter {
+  0%, 100% {
+    transform: scale(1.06);
+    opacity: 0.10;
   }
-  100% {
-    transform: translateX(260%);
+  50% {
+    transform: scale(1.30);
+    opacity: 0.26;
   }
 }
 
 .rs-splash-logo {
-  animation: rsSplashFloat 2.8s ease-in-out infinite;
+  animation: rsSplashPulse 3.6s ease-in-out infinite;
 }
 
-.rs-splash-ripple {
-  animation: rsSplashRipple 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+.rs-splash-halo-inner {
+  animation: rsSplashHaloInner 4.2s ease-in-out infinite;
 }
 
-.rs-splash-ripple-delay {
-  animation: rsSplashRipple 2.6s cubic-bezier(0.16, 1, 0.3, 1) 1.3s infinite;
-}
-
-.rs-splash-glow {
-  animation: rsSplashGlow 3.2s ease-in-out infinite;
-}
-
-.rs-splash-bar {
-  animation: rsSplashBar 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+.rs-splash-halo-outer {
+  animation: rsSplashHaloOuter 5.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -171,15 +156,10 @@ input[type="range"].studio-slider:hover::-webkit-slider-thumb {
     transform: scaleY(0.65);
   }
   .rs-splash-logo,
-  .rs-splash-ripple,
-  .rs-splash-ripple-delay,
-  .rs-splash-glow,
-  .rs-splash-bar {
+  .rs-splash-halo-inner,
+  .rs-splash-halo-outer {
     animation: none;
   }
-  .rs-splash-bar {
-    transform: translateX(0);
-    width: 100%;
-  }
 }
+
 
