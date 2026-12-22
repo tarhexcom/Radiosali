@@ -762,7 +762,7 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
                 prefs.mergePinnedIntl(parsed.pinnedIntlIds)
             }
             parsed.resumeItems.forEach { entry ->
-                app.resumeStore.saveProgress(entry.item, entry.position, entry.duration)
+                app.resumeStore.saveProgress(entry.item, entry.positionSeconds, entry.durationSeconds)
             }
         }
         return BackupImportSummary(
