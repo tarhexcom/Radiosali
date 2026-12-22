@@ -7,8 +7,8 @@ import com.radiosali.app.domain.model.PlayableItem
 import com.radiosali.app.domain.model.UserPlaylistUi
 
 data class RadiosaliLibraryBackup(
-    @SerializedName("type") val type: String = BACKUP_TYPE_TAG,
-    @SerializedName("version") val version: Int = BACKUP_FORMAT_VERSION,
+    @SerializedName("type") val type: String = LibraryBackupCodec.BACKUP_TYPE_TAG,
+    @SerializedName("version") val version: Int = LibraryBackupCodec.BACKUP_FORMAT_VERSION,
     @SerializedName("exportedAt") val exportedAt: Long = System.currentTimeMillis(),
     @SerializedName("likedItems") val likedItems: List<PlayableItem> = emptyList(),
     @SerializedName("userPlaylists") val userPlaylists: List<UserPlaylistUi> = emptyList(),
@@ -71,7 +71,7 @@ object LibraryBackupCodec {
             }
         val cleanRecent = parsed.recentItems.filter { it.uid.isNotBlank() && it.url.isNotBlank() }.take(30)
         val cleanPinned = parsed.pinnedIntlIds.filter { it.isNotBlank() }.distinct()
-        val cleanResume = parsed.resumeItems.filter { it.uid.isNotBlank() && it.position >= 5.0 }.take(16)
+        val cleanResume = parsed.resumeItems.filter { it.uid.isNotBlank() && it.positionSeconds >= 5.0 }.take(16)
 
         if (cleanLiked.isEmpty() && cleanPlaylists.isEmpty() && cleanRecent.isEmpty() && cleanPinned.isEmpty() && cleanResume.isEmpty()) {
             throw IllegalArgumentException("هیچ داده قابل بازیابی در این فایل پیدا نشد.")
