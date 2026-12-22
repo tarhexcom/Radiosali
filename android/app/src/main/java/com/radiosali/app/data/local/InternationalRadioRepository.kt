@@ -1,14 +1,18 @@
 package com.radiosali.app.data.local
 
 import android.content.Context
+import android.util.Log
+import androidx.annotation.Keep
 import androidx.compose.ui.graphics.Color
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
 import com.radiosali.app.domain.model.PlayableItem
 import com.radiosali.app.domain.model.PlayableKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Keep
 data class InternationalRadioStation(
     val id: String = "",
     val n: String = "",
@@ -22,6 +26,12 @@ data class InternationalRadioStation(
     val k: String = "MP3",
     val v: Int = 0,
     val f: String? = null
+)
+
+data class InternationalRadioLoadResult(
+    val stations: List<InternationalRadioStation>,
+    val skippedCount: Int = 0,
+    val error: String? = null
 )
 
 object InternationalRadioCatalog {
@@ -224,19 +234,118 @@ object InternationalRadioCatalog {
         )
     }
 
-    suspend fun loadFromAssets(context: Context): List<InternationalRadioStation> {
-        cached?.let { return it }
+    @Suppress("UNCHECKED_CAST")
+    fun sanitizeStation(station: InternationalRadioStation): InternationalRadioStation {
+        val safeId = (station.id as String?).orEmpty().trim()
+        val safeName = (station.n as String?).orEmpty().trim()
+        val safeUrl = (station.u as String?).orEmpty().trim()
+        val safeAlt = station.a?.trim()?.takeIf { it.isNotEmpty() }
+        val safeCountry = (station.c as String?).orEmpty().trim().uppercase().ifBlank { "XX" }
+        val safeCountryName = (station.cn as String?).orEmpty().trim()
+        val safeLang = (station.l as String?).orEmpty().trim().lowercase().ifBlank { "other" }
+        val safeGenre = (station.g as String?).orEmpty().trim().lowercase().ifBlank { "pop" }
+        val safeBitrate = if (station.b in 8..2048) station.b else 128
+        val safeCodec = (station.k as String?).orEmpty().trim().ifBlank { "MP3" }
+        val safeVotes = station.v.coerceAtLeast(0)
+        val safeFavicon = station.f?.trim()?.takeIf { it.isNotEmpty() }
+        return station.copy(
+            id = safeId,
+            n = safeName,
+            u = safeUrl,
+            a = safeAlt,
+            c = safeCountry,
+            cn = safeCountryName,
+            l = safeLang,
+            g = safeGenre,
+            b = safeBitrate,
+            k = safeCodec,
+            v = safeVotes,
+            f = safeFavicon
+        )
+    }
+
+    /**
+     * Pure-JVM parser immune to R8 generic TypeToken erasure.
+     * Skips malformed individual entries and deduplicates by station ID.
+     */
+    fun parseStationsJson(json: String, gson: Gson = Gson()): InternationalRadioLoadResult {
+        val trimmed = json.trim()
+        if (trimmed.isEmpty()) {
+            throw JsonParseException("International radio asset JSON is empty")
+        }
+        val root = JsonParser.parseString(trimmed)
+        if (!root.isJsonArray) {
+            throw JsonParseException("Expected JSON array in international_radios.json")
+        }
+        val arr = root.asJsonArray
+        val stations = ArrayList<InternationalRadioStation>(arr.size())
+        val seenIds = HashSet<String>(arr.size())
+        var skipped = 0
+
+        for (i in 0 until arr.size()) {
+            val elem = arr.get(i)
+            if (elem == null || !elem.isJsonObject) {
+                skipped++
+                continue
+            }
+            val parsed = try {
+                gson.fromJson(elem, InternationalRadioStation::class.java)
+            } catch (_: Exception) {
+                skipped++
+                continue
+            }
+            if (parsed == null) {
+                skipped++
+                continue
+            }
+            val clean = sanitizeStation(parsed)
+            if (clean.id.isBlank() || clean.n.isBlank() || clean.u.isBlank()) {
+                skipped++
+                continue
+            }
+            if (!seenIds.add(clean.id)) {
+                skipped++
+                continue
+            }
+            stations.add(clean)
+        }
+
+        return InternationalRadioLoadResult(stations = stations, skippedCount = skipped)
+    }
+
+    suspend fun loadFromAssetsResult(context: Context): InternationalRadioLoadResult {
+        cached?.let { return InternationalRadioLoadResult(stations = it) }
         return withContext(Dispatchers.IO) {
-            cached?.let { return@withContext it }
-            runCatching {
+            cached?.let { return@withContext InternationalRadioLoadResult(stations = it) }
+            try {
                 val json = context.assets.open("international_radios.json")
                     .bufferedReader(Charsets.UTF_8)
                     .use { it.readText() }
-                val type = object : TypeToken<List<InternationalRadioStation>>() {}.type
-                val parsed: List<InternationalRadioStation> = Gson().fromJson(json, type) ?: emptyList()
-                cached = parsed
-                parsed
-            }.getOrDefault(emptyList())
+                val result = parseStationsJson(json)
+                if (result.skippedCount > 0) {
+                    Log.w(
+                        "RadiosaliLive",
+                        "op=load_intl_assets screen=LiveRadioScreen skipped=${result.skippedCount} loaded=${result.stations.size}"
+                    )
+                }
+                if (result.stations.isNotEmpty()) {
+                    cached = result.stations
+                }
+                result
+            } catch (e: Exception) {
+                Log.e(
+                    "RadiosaliLive",
+                    "op=load_intl_assets screen=LiveRadioScreen ex=${e.javaClass.name} msg=${e.message.orEmpty()}",
+                    e
+                )
+                InternationalRadioLoadResult(
+                    stations = emptyList(),
+                    error = "امکان بارگذاری فهرست رادیوهای بین‌المللی وجود ندارد."
+                )
+            }
         }
     }
+
+    suspend fun loadFromAssets(context: Context): List<InternationalRadioStation> =
+        loadFromAssetsResult(context).stations
 }

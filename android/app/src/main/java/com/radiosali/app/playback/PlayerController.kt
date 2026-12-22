@@ -3,6 +3,7 @@ package com.radiosali.app.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -31,6 +32,7 @@ data class PlayerUiState(
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val isReconnecting: Boolean = false,
     val currentTimeSeconds: Double = 0.0,
     val durationSeconds: Double = 0.0,
     val shuffle: Boolean = false,
@@ -39,6 +41,8 @@ data class PlayerUiState(
     val sleepSecondsLeft: Int? = null,
     val lyricsLoading: Boolean = false,
     val errorMessage: String? = null,
+    val streamNotice: String? = null,
+    val deadStreamIds: Set<String> = emptySet(),
     val isNowPlayingOpen: Boolean = false
 ) {
     val isAdLocked: Boolean get() = currentItem?.kind == PlayableKind.AD
@@ -68,12 +72,24 @@ class PlayerController(
     private var candidateUrls: List<String> = emptyList()
     private var candidateIdx = 0
     private var pendingAfterAd: PendingAfterAd? = null
+    private var reconnectAttempt = 0
+    private var autoSkipCount = 0
+    private var playGeneration = 0L
+    private val deadStreamTimestamps = mutableMapOf<String, Long>()
 
     private var tickerJob: Job? = null
     private var livePollJob: Job? = null
     private var liveBreakJob: Job? = null
     private var adWatchdogJob: Job? = null
     private var sleepJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var noticeJob: Job? = null
+
+    private companion object {
+        const val DEAD_STREAM_TTL_MS = 30L * 60L * 1000L
+        const val MAX_LIVE_RECONNECTS = 2
+        const val MAX_INTL_AUTO_SKIPS = 5
+    }
 
     private sealed interface PendingAfterAd {
         data class Direct(val item: PlayableItem) : PendingAfterAd
@@ -93,7 +109,8 @@ class PlayerController(
                 controller = mc
                 mc.addListener(playerListener)
                 startTicker()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e("RadiosaliLive", "op=player_connect_service ex=${e.javaClass.name} msg=${e.message.orEmpty()}", e)
                 // Retry automatically on next play call
             }
         }
@@ -108,7 +125,8 @@ class PlayerController(
                 it.addListener(playerListener)
                 startTicker()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("RadiosaliLive", "op=player_ensure_controller ex=${e.javaClass.name} msg=${e.message.orEmpty()}", e)
             null
         }
     }
@@ -123,8 +141,12 @@ class PlayerController(
                 Player.STATE_BUFFERING -> _state.value = _state.value.copy(isBuffering = true)
                 Player.STATE_READY -> {
                     val durMs = controller?.duration ?: 0L
+                    reconnectAttempt = 0
+                    autoSkipCount = 0
+                    _state.value.currentItem?.uid?.let { markStreamHealthy(it) }
                     _state.value = _state.value.copy(
                         isBuffering = false,
+                        isReconnecting = false,
                         durationSeconds = if (durMs > 0L && _state.value.currentItem?.kind != PlayableKind.LIVE) durMs / 1000.0 else _state.value.durationSeconds,
                         errorMessage = null
                     )
@@ -135,20 +157,139 @@ class PlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val curItem = _state.value.currentItem
+            Log.e(
+                "RadiosaliLive",
+                "op=player_error code=${error.errorCodeName} candidate=${candidateIdx}/${candidateUrls.size} kind=${curItem?.kind} msg=${error.message.orEmpty()}",
+                error
+            )
             val nextIdx = candidateIdx + 1
             if (nextIdx < candidateUrls.size) {
                 candidateIdx = nextIdx
-                _state.value.currentItem?.let { playUrlDirect(it, candidateUrls[nextIdx]) }
-            } else if (_state.value.currentItem?.kind == PlayableKind.AD) {
+                curItem?.let { playUrlDirect(it, candidateUrls[nextIdx]) }
+            } else if (curItem?.kind == PlayableKind.AD) {
                 resumePendingAfterAd()
+            } else if (curItem != null) {
+                handleStreamFailure(curItem, "امکان پخش این استریم در حال حاضر وجود ندارد.")
             } else {
                 _state.value = _state.value.copy(
                     isBuffering = false,
+                    isReconnecting = false,
                     isPlaying = false,
                     errorMessage = "امکان پخش این استریم در حال حاضر وجود ندارد."
                 )
             }
         }
+    }
+
+    private fun pruneDeadStreams(nowMs: Long = System.currentTimeMillis()) {
+        val it = deadStreamTimestamps.iterator()
+        while (it.hasNext()) {
+            if (nowMs - it.next().value >= DEAD_STREAM_TTL_MS) it.remove()
+        }
+    }
+
+    private fun markStreamDead(uid: String) {
+        if (!uid.startsWith("intl:")) return
+        val now = System.currentTimeMillis()
+        pruneDeadStreams(now)
+        deadStreamTimestamps[uid] = now
+        _state.value = _state.value.copy(deadStreamIds = deadStreamTimestamps.keys.toSet())
+    }
+
+    private fun markStreamHealthy(uid: String) {
+        if (deadStreamTimestamps.remove(uid) != null) {
+            _state.value = _state.value.copy(deadStreamIds = deadStreamTimestamps.keys.toSet())
+        }
+    }
+
+    private fun showStreamNotice(message: String, durationMs: Long = 4500L) {
+        noticeJob?.cancel()
+        _state.value = _state.value.copy(streamNotice = message)
+        if (durationMs > 0L) {
+            noticeJob = scope.launch {
+                delay(durationMs)
+                _state.value = _state.value.copy(streamNotice = null)
+            }
+        }
+    }
+
+    private fun handleStreamFailure(item: PlayableItem, reason: String) {
+        reconnectJob?.cancel()
+        if (item.kind == PlayableKind.AD) {
+            resumePendingAfterAd()
+            return
+        }
+
+        if (item.uid.startsWith("intl:")) {
+            markStreamDead(item.uid)
+            val q = _state.value.queue
+            val curIdx = _state.value.currentIndex
+            if (q.size > 1 && autoSkipCount < MAX_INTL_AUTO_SKIPS) {
+                val now = System.currentTimeMillis()
+                pruneDeadStreams(now)
+                var nextIdx = -1
+                for (step in 1 until q.size) {
+                    val idx = (curIdx + step) % q.size
+                    val cand = q[idx]
+                    if (!cand.uid.startsWith("intl:")) continue
+                    if (deadStreamTimestamps.containsKey(cand.uid)) continue
+                    nextIdx = idx
+                    break
+                }
+                if (nextIdx >= 0) {
+                    val nextStation = q[nextIdx]
+                    autoSkipCount++
+                    _state.value = _state.value.copy(
+                        isReconnecting = true,
+                        isBuffering = true,
+                        errorMessage = null
+                    )
+                    showStreamNotice("استریم «${item.title}» در دسترس نبود؛ اتصال به ایستگاه بعدی...", 4500L)
+                    val gen = playGeneration
+                    reconnectJob = scope.launch {
+                        delay(600L)
+                        if (playGeneration != gen) return@launch
+                        _state.value = _state.value.copy(currentIndex = nextIdx)
+                        startItemPlayback(nextStation, keepAutoSkip = true)
+                    }
+                    return
+                }
+            }
+            _state.value = _state.value.copy(
+                isReconnecting = false,
+                isBuffering = false,
+                isPlaying = false,
+                errorMessage = reason
+            )
+            return
+        }
+
+        if (item.kind == PlayableKind.LIVE && reconnectAttempt < MAX_LIVE_RECONNECTS) {
+            reconnectAttempt++
+            val attempt = reconnectAttempt
+            val delayMs = if (attempt == 1) 1500L else 3000L
+            _state.value = _state.value.copy(
+                isReconnecting = true,
+                isBuffering = true,
+                errorMessage = null
+            )
+            showStreamNotice("ارتباط قطع شد؛ تلاش مجدد برای اتصال ($attempt از $MAX_LIVE_RECONNECTS)...", delayMs + 1500L)
+            val gen = playGeneration
+            reconnectJob = scope.launch {
+                delay(delayMs)
+                if (playGeneration != gen) return@launch
+                startItemPlayback(item, isReconnect = true)
+            }
+            return
+        }
+
+        _state.value = _state.value.copy(
+            isReconnecting = false,
+            isBuffering = false,
+            isPlaying = false,
+            errorMessage = reason
+        )
     }
 
     fun setDefaultPolicySlug(slug: String) {
@@ -165,6 +306,21 @@ class PlayerController(
 
     fun clearError() {
         _state.value = _state.value.copy(errorMessage = null)
+    }
+
+    fun clearStreamNotice() {
+        noticeJob?.cancel()
+        _state.value = _state.value.copy(streamNotice = null)
+    }
+
+    fun retryCurrent() {
+        val item = _state.value.currentItem ?: return
+        reconnectJob?.cancel()
+        noticeJob?.cancel()
+        reconnectAttempt = 0
+        autoSkipCount = 0
+        _state.value = _state.value.copy(errorMessage = null, streamNotice = null)
+        startItemPlayback(item)
     }
 
     fun playItem(item: PlayableItem, newQueue: List<PlayableItem>? = null) {
@@ -250,7 +406,12 @@ class PlayerController(
                 ) {
                     startItemPlayback(playable)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e(
+                    "RadiosaliLive",
+                    "op=play_live_channel slug=${channel.slug} ex=${e.javaClass.name} msg=${e.message.orEmpty()}",
+                    e
+                )
                 _state.value = _state.value.copy(
                     isBuffering = false,
                     isPlaying = false,
@@ -260,13 +421,26 @@ class PlayerController(
         }
     }
 
-    private fun startItemPlayback(item: PlayableItem) {
+    private fun startItemPlayback(
+        item: PlayableItem,
+        isReconnect: Boolean = false,
+        keepAutoSkip: Boolean = false
+    ) {
+        playGeneration++
+        reconnectJob?.cancel()
+        if (!isReconnect) {
+            reconnectAttempt = 0
+        }
+        if (!keepAutoSkip) {
+            autoSkipCount = 0
+        }
         sentQuartiles.clear()
         cancelAdTimers()
 
         _state.value = _state.value.copy(
             currentItem = item,
             isBuffering = true,
+            isReconnecting = isReconnect,
             currentTimeSeconds = 0.0,
             durationSeconds = if (item.kind == PlayableKind.LIVE) 0.0 else (item.durationSeconds ?: 0).toDouble(),
             errorMessage = null
@@ -295,14 +469,7 @@ class PlayerController(
             candidateIdx = 0
 
             if (candidateUrls.isEmpty()) {
-                if (item.kind == PlayableKind.AD) {
-                    resumePendingAfterAd()
-                } else {
-                    _state.value = _state.value.copy(
-                        isBuffering = false,
-                        errorMessage = "لینک پخش صوتی یافت نشد."
-                    )
-                }
+                handleStreamFailure(item, "لینک پخش صوتی یافت نشد.")
                 return@launch
             }
 

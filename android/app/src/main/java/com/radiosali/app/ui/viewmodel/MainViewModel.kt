@@ -1,28 +1,38 @@
 package com.radiosali.app.ui.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.google.gson.JsonParseException
 import com.radiosali.app.RadiosaliApplication
 import com.radiosali.app.data.local.LikedEntity
 import com.radiosali.app.data.local.SearchHistoryEntity
 import com.radiosali.app.data.local.UserPlaylistEntity
 import com.radiosali.app.data.remote.BannerEngine
+import com.radiosali.app.data.remote.LiveChannelErrorKind
+import com.radiosali.app.data.remote.LiveChannelParser
+import com.radiosali.app.data.remote.LiveChannelsResult
 import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.domain.model.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import java.io.IOException
 import java.util.UUID
 
 data class CatalogUiState(
     val loading: Boolean = true,
     val error: String? = null,
+    val liveLoading: Boolean = true,
+    val liveError: String? = null,
+    val liveErrorKind: LiveChannelErrorKind? = null,
     val liveChannels: List<RadioChannel> = emptyList(),
     val playlists: List<RadioChannel> = emptyList(),
     val featuredTracks: List<RadioTrack> = emptyList(),
@@ -61,6 +71,9 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     val recentPlaylistSlugs: StateFlow<List<String>> = prefs.recentPlaylistSlugs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val pinnedIntlIds: StateFlow<List<String>> = prefs.pinnedIntlIds
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _catalog = MutableStateFlow(CatalogUiState())
@@ -105,10 +118,13 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val userPlaylists: StateFlow<List<UserPlaylistUi>> = dao.observeUserPlaylists().map { list ->
-        val type = object : TypeToken<List<PlayableItem>>() {}.type
         list.map { entity ->
-            val items: List<PlayableItem> = runCatching { gson.fromJson<List<PlayableItem>>(entity.itemsJson, type) }
-                .getOrNull().orEmpty()
+            val items: List<PlayableItem> = try {
+                gson.fromJson(entity.itemsJson, Array<PlayableItem>::class.java)?.toList().orEmpty()
+            } catch (e: Exception) {
+                Log.w("RadiosaliLive", LiveChannelParser.formatDiagnosticLog("parse_user_playlist", "Library", error = e))
+                emptyList()
+            }
             UserPlaylistUi(entity.id, entity.name, entity.createdAt, items)
         }
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -121,64 +137,248 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
         loadCatalog()
     }
 
+    private suspend fun fetchLiveChannelsResult(): LiveChannelsResult {
+        return try {
+            val response = api.getChannelsRaw(mode = "live", sort = "popular")
+            val contentType = response.headers()["Content-Type"]
+            val httpCode = response.code()
+            if (!response.isSuccessful) {
+                val msg = "خطای سرور در دریافت کانال‌های زنده (کد $httpCode)"
+                Log.e(
+                    "RadiosaliLive",
+                    LiveChannelParser.formatDiagnosticLog(
+                        operation = "fetch_live_channels",
+                        screen = "LiveRadioScreen",
+                        httpCode = httpCode,
+                        contentType = contentType,
+                        extra = "non_2xx"
+                    )
+                )
+                return LiveChannelsResult.Error(
+                    kind = LiveChannelErrorKind.HTTP,
+                    message = msg,
+                    httpCode = httpCode,
+                    contentType = contentType
+                )
+            }
+
+            val rawBody = response.body()?.string()
+            if (rawBody.isNullOrBlank()) {
+                val parseEx = JsonParseException("Empty body returned with HTTP $httpCode")
+                Log.e(
+                    "RadiosaliLive",
+                    LiveChannelParser.formatDiagnosticLog(
+                        operation = "fetch_live_channels",
+                        screen = "LiveRadioScreen",
+                        error = parseEx,
+                        httpCode = httpCode,
+                        contentType = contentType
+                    ),
+                    parseEx
+                )
+                return LiveChannelsResult.Error(
+                    kind = LiveChannelErrorKind.PARSE,
+                    message = "پاسخ خالی از سرور کانال‌های زنده دریافت شد.",
+                    httpCode = httpCode,
+                    contentType = contentType,
+                    cause = parseEx
+                )
+            }
+
+            val parsed = LiveChannelParser.parseResponse(rawBody, gson)
+            Log.i(
+                "RadiosaliLive",
+                LiveChannelParser.formatDiagnosticLog(
+                    operation = "fetch_live_channels",
+                    screen = "LiveRadioScreen",
+                    httpCode = httpCode,
+                    contentType = contentType,
+                    extra = "channels=${parsed.size}"
+                )
+            )
+            LiveChannelsResult.Success(parsed)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: IOException) {
+            Log.e(
+                "RadiosaliLive",
+                LiveChannelParser.formatDiagnosticLog(
+                    operation = "fetch_live_channels",
+                    screen = "LiveRadioScreen",
+                    error = e,
+                    extra = "network_io"
+                ),
+                e
+            )
+            LiveChannelsResult.Error(
+                kind = LiveChannelErrorKind.NETWORK,
+                message = "خطا در اتصال به اینترنت یا سرور رادیوسالی.",
+                cause = e
+            )
+        } catch (e: Exception) {
+            Log.e(
+                "RadiosaliLive",
+                LiveChannelParser.formatDiagnosticLog(
+                    operation = "fetch_live_channels",
+                    screen = "LiveRadioScreen",
+                    error = e,
+                    extra = "parse_or_runtime"
+                ),
+                e
+            )
+            LiveChannelsResult.Error(
+                kind = LiveChannelErrorKind.PARSE,
+                message = "خطا در پردازش اطلاعات کانال‌های زنده.",
+                cause = e
+            )
+        }
+    }
+
+    private suspend fun <T> safeCatalogCall(op: String, block: suspend () -> T): T? {
+        return try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.e(
+                "RadiosaliCatalog",
+                LiveChannelParser.formatDiagnosticLog(operation = op, screen = "Catalog", error = e),
+                e
+            )
+            null
+        }
+    }
+
+    fun retryLiveChannels() {
+        viewModelScope.launch {
+            _catalog.value = _catalog.value.copy(liveLoading = true, liveError = null, liveErrorKind = null)
+            when (val res = fetchLiveChannelsResult()) {
+                is LiveChannelsResult.Success -> {
+                    _catalog.value = _catalog.value.copy(
+                        liveLoading = false,
+                        liveError = null,
+                        liveErrorKind = null,
+                        liveChannels = res.channels
+                    )
+                    if (_catalog.value.playlists.isEmpty() && res.channels.isNotEmpty()) {
+                        app.playerController.setDefaultPolicySlug(res.channels.first().slug)
+                    }
+                }
+                is LiveChannelsResult.Error -> {
+                    // Preserve any previously loaded live channels on failed refresh
+                    _catalog.value = _catalog.value.copy(
+                        liveLoading = false,
+                        liveError = res.message,
+                        liveErrorKind = res.kind
+                    )
+                }
+            }
+        }
+    }
+
     fun loadCatalog() {
         viewModelScope.launch {
-            _catalog.value = _catalog.value.copy(loading = true, error = null)
+            val prev = _catalog.value
+            _catalog.value = prev.copy(loading = true, error = null, liveLoading = true, liveError = null, liveErrorKind = null)
             try {
-                val liveDef = async { runCatching { api.getChannels("live").data }.getOrDefault(emptyList()) }
-                val plDef = async { runCatching { api.getChannels("playlist").data }.getOrDefault(emptyList()) }
-                val featDef = async { runCatching { api.getFeaturedTracks(15).data }.getOrDefault(emptyList()) }
-                val recDef = async { runCatching { api.getRecentTracks(15).data }.getOrDefault(emptyList()) }
-                val popDef = async { runCatching { api.getPopularTracks(60).data }.getOrDefault(emptyList()) }
-                val albDef = async { runCatching { api.getAlbums(60).data }.getOrDefault(emptyList()) }
-                val artDef = async { runCatching { api.getArtistsPage(page = 1, perPage = 24) }.getOrNull() }
-                val genDef = async { runCatching { api.getGenres(80).data.filter { !it.name.startsWith("lang:", true) } }.getOrDefault(emptyList()) }
-                val podDef = async { runCatching { api.getPodcastsPage(1, 16) }.getOrNull() }
-                val bookDef = async { runCatching { api.getAudiobooksPage(1, 16) }.getOrNull() }
-                val bannersDef = async { BannerEngine.loadBannerSlots(app, prefs.bannerEndpoint.first()) }
+                supervisorScope {
+                    val liveDef = async { fetchLiveChannelsResult() }
+                    val plDef = async { safeCatalogCall("get_playlists") { api.getChannels("playlist").data } }
+                    val featDef = async { safeCatalogCall("get_featured") { api.getFeaturedTracks(15).data } }
+                    val recDef = async { safeCatalogCall("get_recent") { api.getRecentTracks(15).data } }
+                    val popDef = async { safeCatalogCall("get_popular") { api.getPopularTracks(60).data } }
+                    val albDef = async { safeCatalogCall("get_albums") { api.getAlbums(60).data } }
+                    val artDef = async { safeCatalogCall("get_artists") { api.getArtistsPage(page = 1, perPage = 24) } }
+                    val genDef = async {
+                        safeCatalogCall("get_genres") {
+                            api.getGenres(80).data.filter { !it.name.startsWith("lang:", true) }
+                        }
+                    }
+                    val podDef = async { safeCatalogCall("get_podcasts") { api.getPodcastsPage(1, 16) } }
+                    val bookDef = async { safeCatalogCall("get_audiobooks") { api.getAudiobooksPage(1, 16) } }
+                    val bannersDef = async {
+                        safeCatalogCall("get_banners") {
+                            BannerEngine.loadBannerSlots(app, prefs.bannerEndpoint.first())
+                        }
+                    }
 
-                val live = liveDef.await()
-                val pls = plDef.await()
-                val artPage = artDef.await()
-                val podPage = podDef.await()
-                val bookPage = bookDef.await()
-                val banners = bannersDef.await()
+                    val liveResult = liveDef.await()
+                    val pls = plDef.await()
+                    val feat = featDef.await()
+                    val rec = recDef.await()
+                    val pop = popDef.await()
+                    val alb = albDef.await()
+                    val artPage = artDef.await()
+                    val gen = genDef.await()
+                    val podPage = podDef.await()
+                    val bookPage = bookDef.await()
+                    val banners = bannersDef.await()
 
-                val defaultSlug = pls.firstOrNull { !it.hub }?.slug ?: pls.firstOrNull()?.slug ?: live.firstOrNull()?.slug
-                if (!defaultSlug.isNullOrBlank()) {
-                    app.playerController.setDefaultPolicySlug(defaultSlug)
+                    val nextLiveChannels = when (liveResult) {
+                        is LiveChannelsResult.Success -> liveResult.channels
+                        is LiveChannelsResult.Error -> prev.liveChannels
+                    }
+                    val nextLiveError = (liveResult as? LiveChannelsResult.Error)?.message
+                    val nextLiveErrorKind = (liveResult as? LiveChannelsResult.Error)?.kind
+
+                    val nextPlaylists = pls ?: prev.playlists
+                    val defaultSlug = nextPlaylists.firstOrNull { !it.hub }?.slug
+                        ?: nextPlaylists.firstOrNull()?.slug
+                        ?: nextLiveChannels.firstOrNull()?.slug
+                    if (!defaultSlug.isNullOrBlank()) {
+                        app.playerController.setDefaultPolicySlug(defaultSlug)
+                    }
+
+                    val podData = podPage?.data ?: prev.podcasts
+                    val podTotal = podPage?.total ?: prev.podcastsTotal.coerceAtLeast(podData.size)
+                    val bookData = bookPage?.data ?: prev.audiobooks
+                    val bookTotal = bookPage?.total ?: prev.audiobooksTotal.coerceAtLeast(bookData.size)
+
+                    val allPrimaryFailed = liveResult is LiveChannelsResult.Error &&
+                        pls == null && feat == null && rec == null && pop == null &&
+                        prev.playlists.isEmpty() && prev.featuredTracks.isEmpty() && prev.liveChannels.isEmpty()
+
+                    _catalog.value = prev.copy(
+                        loading = false,
+                        error = if (allPrimaryFailed) "خطا در اتصال به سرور رادیوسالی" else null,
+                        liveLoading = false,
+                        liveError = nextLiveError,
+                        liveErrorKind = nextLiveErrorKind,
+                        liveChannels = nextLiveChannels,
+                        playlists = nextPlaylists,
+                        featuredTracks = feat ?: prev.featuredTracks,
+                        recentTracks = rec ?: prev.recentTracks,
+                        popularTracks = pop ?: prev.popularTracks,
+                        albums = alb ?: prev.albums,
+                        artists = artPage?.data ?: prev.artists,
+                        artistsTotal = artPage?.total ?: prev.artistsTotal,
+                        genres = gen ?: prev.genres,
+                        podcasts = podData,
+                        podcastsPage = podPage?.page ?: prev.podcastsPage,
+                        podcastsTotal = podTotal,
+                        podcastsHasMore = if (podPage != null) (podPage.hasNextPage || podTotal > podData.size) else prev.podcastsHasMore,
+                        audiobooks = bookData,
+                        audiobooksPage = bookPage?.page ?: prev.audiobooksPage,
+                        audiobooksTotal = bookTotal,
+                        audiobooksHasMore = if (bookPage != null) (bookPage.hasNextPage || bookTotal > bookData.size) else prev.audiobooksHasMore,
+                        bannerSlots = banners ?: prev.bannerSlots
+                    )
                 }
-
-                val podData = podPage?.data.orEmpty()
-                val podTotal = podPage?.total ?: podData.size
-                val bookData = bookPage?.data.orEmpty()
-                val bookTotal = bookPage?.total ?: bookData.size
-
-                _catalog.value = CatalogUiState(
-                    loading = false,
-                    liveChannels = live,
-                    playlists = pls,
-                    featuredTracks = featDef.await(),
-                    recentTracks = recDef.await(),
-                    popularTracks = popDef.await(),
-                    albums = albDef.await(),
-                    artists = artPage?.data.orEmpty(),
-                    artistsTotal = artPage?.total ?: 0,
-                    genres = genDef.await(),
-                    podcasts = podData,
-                    podcastsPage = podPage?.page ?: 1,
-                    podcastsTotal = podTotal,
-                    podcastsHasMore = (podPage?.hasNextPage == true) || (podTotal > podData.size),
-                    audiobooks = bookData,
-                    audiobooksPage = bookPage?.page ?: 1,
-                    audiobooksTotal = bookTotal,
-                    audiobooksHasMore = (bookPage?.hasNextPage == true) || (bookTotal > bookData.size),
-                    bannerSlots = banners
-                )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                _catalog.value = _catalog.value.copy(
+                Log.e(
+                    "RadiosaliLive",
+                    LiveChannelParser.formatDiagnosticLog("load_catalog", "App", error = e),
+                    e
+                )
+                _catalog.value = prev.copy(
                     loading = false,
-                    error = "خطا در اتصال به سرور رادیوسالی"
+                    liveLoading = false,
+                    error = if (prev.liveChannels.isEmpty() && prev.playlists.isEmpty() && prev.featuredTracks.isEmpty()) {
+                        "خطا در اتصال به سرور رادیوسالی"
+                    } else null,
+                    liveError = if (prev.liveChannels.isEmpty()) "خطا در دریافت کانال‌های زنده رادیوسالی." else prev.liveError
                 )
             }
         }
@@ -350,6 +550,11 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
     fun recordRecentPlaylist(slug: String) {
         if (slug.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) { prefs.recordRecentPlaylist(slug) }
+    }
+
+    fun togglePinIntl(stationId: String) {
+        if (stationId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) { prefs.togglePinnedIntl(stationId) }
     }
 
     fun setPlaylistPickerItem(item: PlayableItem?) {

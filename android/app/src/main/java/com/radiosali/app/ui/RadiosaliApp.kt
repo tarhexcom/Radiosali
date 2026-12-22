@@ -17,6 +17,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -71,6 +74,7 @@ fun RadiosaliApp(
     val userPlaylists by viewModel.userPlaylists.collectAsStateWithLifecycle()
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val recentPlaylistSlugs by viewModel.recentPlaylistSlugs.collectAsStateWithLifecycle()
+    val pinnedIntlIds by viewModel.pinnedIntlIds.collectAsStateWithLifecycle()
     val pickerItem by viewModel.playlistPickerItem.collectAsStateWithLifecycle()
 
     val playerState by playerController.state.collectAsStateWithLifecycle()
@@ -214,12 +218,19 @@ fun RadiosaliApp(
                     activeTab == AppTab.LIVE -> {
                         LiveRadioScreen(
                             channels = catalog.liveChannels,
+                            liveLoading = catalog.liveLoading,
+                            liveError = catalog.liveError,
+                            liveErrorKind = catalog.liveErrorKind,
                             playerState = playerState,
+                            recentItems = recentItems,
                             likedIds = likedIds,
+                            pinnedIntlIds = pinnedIntlIds,
+                            onRetryLive = viewModel::retryLiveChannels,
                             onPlayLive = playerController::playLiveChannel,
-                            onPlayItem = { item -> playerController.playItem(item) },
+                            onPlayItem = { item, queue -> playerController.playItem(item, queue) },
                             onTogglePlay = playerController::togglePlay,
-                            onToggleLike = viewModel::toggleLike
+                            onToggleLike = viewModel::toggleLike,
+                            onTogglePinIntl = viewModel::togglePinIntl
                         )
                     }
                     activeTab == AppTab.SPOKEN -> {
@@ -276,12 +287,109 @@ fun RadiosaliApp(
             }
         }
 
-        // Bottom Floating Area: Persistent MiniPlayer + Floating Bottom Navigation
+        // Bottom Floating Area: Stream Notice / Error Retry + Persistent MiniPlayer + Floating Bottom Navigation
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
         ) {
+            val activeNotice = playerState.streamNotice
+            val activeError = playerState.errorMessage
+            if (activeNotice != null && activeError == null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF22242B).copy(alpha = 0.95f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, RadiosaliColors.MintPrimary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (playerState.isReconnecting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = RadiosaliColors.MintPrimary
+                            )
+                        }
+                        Text(
+                            text = activeNotice,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1
+                        )
+                        IconButton(
+                            onClick = playerController::clearStreamNotice,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "بستن",
+                                tint = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (activeError != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFDC2626),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = activeError,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2
+                        )
+                        TextButton(
+                            onClick = playerController::retryCurrent,
+                            colors = ButtonDefaults.textButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.2f),
+                                contentColor = Color.White
+                            ),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("تلاش مجدد", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(
+                            onClick = playerController::clearError,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "بستن",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             if (playerState.currentItem != null) {
                 val cur = playerState.currentItem!!
                 PersistentMiniPlayer(

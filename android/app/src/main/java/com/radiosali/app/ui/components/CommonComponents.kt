@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.radiosali.app.R
 import com.radiosali.app.data.remote.toPlayable
 import com.radiosali.app.domain.model.*
@@ -242,6 +244,9 @@ fun ArtworkImage(
                 model = remember(url) {
                     ImageRequest.Builder(context)
                         .data(url)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .precision(Precision.INEXACT)
                         .crossfade(true)
                         .build()
                 },

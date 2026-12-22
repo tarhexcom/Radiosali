@@ -31,7 +31,10 @@ interface PlayerContextValue {
   currentIndex: number;
   isPlaying: boolean;
   isBuffering: boolean;
+  isReconnecting: boolean;
   errorMessage: string | null;
+  streamNotice: string | null;
+  deadStreamIds: Set<string>;
   currentTime: number;
   duration: number;
   volume: number;
@@ -76,6 +79,8 @@ interface PlayerContextValue {
   clearRecent: () => void;
   recordRecentPlaylist: (slug: string) => void;
   clearError: () => void;
+  clearStreamNotice: () => void;
+  retryCurrent: () => void;
   downloadItem: (item: PlayableItem) => Promise<void>;
   cancelDownload: (uid: string) => void;
   removeDownload: (uid: string) => Promise<void>;
@@ -97,6 +102,10 @@ const STORAGE_RECENT_PLAYLISTS = 'radiosali_recent_playlists_v1';
 const STORAGE_VOLUME = 'radiosali_vol_v2';
 const STORAGE_DOWNLOADS = 'radiosali_downloads_v1';
 const STORAGE_PLAYLISTS = 'radiosali_user_playlists_v1';
+const STORAGE_DEAD_STREAMS = 'radiosali_dead_streams_v1';
+const DEAD_STREAM_TTL_MS = 30 * 60 * 1000;
+const MAX_LIVE_RECONNECTS = 2;
+const MAX_INTL_AUTO_SKIPS = 5;
 
 const SILENT_WAV_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
@@ -117,6 +126,38 @@ function writeStoredList<T>(key: string, items: T[]): void {
     localStorage.setItem(key, JSON.stringify(items));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+function readDeadStreamsMap(): Map<string, number> {
+  const map = new Map<string, number>();
+  try {
+    const raw = localStorage.getItem(STORAGE_DEAD_STREAMS);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    if (!parsed || typeof parsed !== 'object') return map;
+    const now = Date.now();
+    for (const [uid, ts] of Object.entries(parsed)) {
+      if (typeof ts === 'number' && now - ts < DEAD_STREAM_TTL_MS) {
+        map.set(uid, ts);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
+function writeDeadStreamsMap(map: Map<string, number>): void {
+  try {
+    const obj: Record<string, number> = {};
+    const now = Date.now();
+    map.forEach((ts, uid) => {
+      if (now - ts < DEAD_STREAM_TTL_MS) obj[uid] = ts;
+    });
+    localStorage.setItem(STORAGE_DEAD_STREAMS, JSON.stringify(obj));
+  } catch {
+    // ignore
   }
 }
 
@@ -147,6 +188,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const playTokenRef = useRef<number>(0);
   const isUnlockingRef = useRef<boolean>(false);
   const stallTimerRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef<number>(0);
+  const autoSkipCountRef = useRef<number>(0);
+  const deadMapRef = useRef<Map<string, number>>(readDeadStreamsMap());
+  const handleStreamFailureRef = useRef<
+    ((item: PlayableItem, reason: string) => void) | null
+  >(null);
   const activeObjectUrlRef = useRef<string | null>(null);
   const downloadControllersRef = useRef<Map<string, AbortController>>(new Map());
   const defaultPolicySlugRef = useRef<string>('');
@@ -169,7 +218,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [currentItem, setCurrentItem] = useState<PlayableItem | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [streamNotice, setStreamNotice] = useState<string | null>(null);
+  const [deadStreamIds, setDeadStreamIds] = useState<Set<string>>(
+    () => new Set(deadMapRef.current.keys())
+  );
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
@@ -272,6 +326,49 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  }, []);
+
+  const showStreamNotice = useCallback((message: string, durationMs = 4500) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setStreamNotice(message);
+    if (durationMs > 0) {
+      noticeTimerRef.current = window.setTimeout(() => {
+        setStreamNotice(null);
+        noticeTimerRef.current = null;
+      }, durationMs);
+    }
+  }, []);
+
+  const clearStreamNotice = useCallback(() => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setStreamNotice(null);
+  }, []);
+
+  const markStreamDead = useCallback((uid: string) => {
+    if (!uid.startsWith('intl:')) return;
+    deadMapRef.current.set(uid, Date.now());
+    writeDeadStreamsMap(deadMapRef.current);
+    setDeadStreamIds(new Set(deadMapRef.current.keys()));
+  }, []);
+
+  const markStreamHealthy = useCallback((uid: string) => {
+    if (!deadMapRef.current.has(uid)) return;
+    deadMapRef.current.delete(uid);
+    writeDeadStreamsMap(deadMapRef.current);
+    setDeadStreamIds(new Set(deadMapRef.current.keys()));
+  }, []);
+
   const clearAdTimers = useCallback(() => {
     if (liveBreakTimerRef.current !== null) {
       window.clearTimeout(liveBreakTimerRef.current);
@@ -319,15 +416,23 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const startPlayback = useCallback(
-    (item: PlayableItem) => {
+    (item: PlayableItem, opts?: { isReconnect?: boolean; keepAutoSkip?: boolean }) => {
       const audio = audioRef.current;
       if (!audio) return;
 
       clearStallWatchdog();
+      clearReconnectTimer();
       destroyHls();
       revokeActiveBlob();
       isUnlockingRef.current = false;
       adQuartilesRef.current = {};
+      if (!opts?.isReconnect) {
+        reconnectAttemptRef.current = 0;
+        setIsReconnecting(false);
+      }
+      if (!opts?.keepAutoSkip) {
+        autoSkipCountRef.current = 0;
+      }
 
       const token = ++playTokenRef.current;
       const remoteUrls = getCandidateUrls(item);
@@ -342,6 +447,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         recordRecentPlaylist(item.channelSlug);
       }
 
+      const failItem = (reason: string) => {
+        if (playTokenRef.current !== token) return;
+        const handler = handleStreamFailureRef.current;
+        if (handler) {
+          handler(item, reason);
+        } else {
+          setIsReconnecting(false);
+          setIsBuffering(false);
+          setIsPlaying(false);
+          setErrorMessage(reason);
+        }
+      };
+
       const beginWithUrls = (rawUrls: string[]) => {
         if (playTokenRef.current !== token) return;
         const isHttpsPage =
@@ -355,9 +473,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         candidateIdxRef.current = 0;
 
         if (finalUrls.length === 0) {
-          setIsBuffering(false);
-          setIsPlaying(false);
-          setErrorMessage('لینک پخش صوتی برای این مورد یافت نشد.');
+          failItem('لینک پخش صوتی برای این مورد یافت نشد.');
           return;
         }
 
@@ -379,9 +495,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (idx + 1 < finalUrls.length) {
                 tryCandidate(idx + 1);
               } else {
-                setIsBuffering(false);
-                setIsPlaying(false);
-                setErrorMessage('امکان اتصال به این استریم در حال حاضر وجود ندارد.');
+                failItem('امکان اتصال به این استریم در حال حاضر وجود ندارد.');
               }
             }
           }, idx + 1 < finalUrls.length ? 6500 : 12000);
@@ -401,23 +515,26 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 .then(() => {
                   if (playTokenRef.current !== token) return;
                   clearStallWatchdog();
+                  reconnectAttemptRef.current = 0;
+                  autoSkipCountRef.current = 0;
+                  setIsReconnecting(false);
                   setIsPlaying(true);
                   setIsBuffering(false);
+                  markStreamHealthy(item.uid);
                 })
                 .catch((err) => {
                   if (playTokenRef.current !== token) return;
                   clearStallWatchdog();
                   if (err?.name === 'AbortError') return;
                   if (err?.name === 'NotAllowedError') {
+                    setIsReconnecting(false);
                     setIsBuffering(false);
                     setIsPlaying(false);
                     setErrorMessage('برای شروع پخش، دوباره دکمه پخش را لمس کنید.');
                   } else if (idx + 1 < finalUrls.length) {
                     tryCandidate(idx + 1);
                   } else {
-                    setIsBuffering(false);
-                    setIsPlaying(false);
-                    setErrorMessage('امکان پخش این استریم در حال حاضر وجود ندارد.');
+                    failItem('امکان پخش این استریم در حال حاضر وجود ندارد.');
                   }
                 });
             });
@@ -429,9 +546,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 if (idx + 1 < finalUrls.length) {
                   tryCandidate(idx + 1);
                 } else {
-                  setIsBuffering(false);
-                  setIsPlaying(false);
-                  setErrorMessage('امکان پخش این استریم در حال حاضر وجود ندارد.');
+                  failItem('امکان پخش این استریم در حال حاضر وجود ندارد.');
                 }
               }
             });
@@ -446,23 +561,26 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             .then(() => {
               if (playTokenRef.current !== token) return;
               clearStallWatchdog();
+              reconnectAttemptRef.current = 0;
+              autoSkipCountRef.current = 0;
+              setIsReconnecting(false);
               setIsPlaying(true);
               setIsBuffering(false);
+              markStreamHealthy(item.uid);
             })
             .catch((err) => {
               if (playTokenRef.current !== token) return;
               clearStallWatchdog();
               if (err?.name === 'AbortError') return;
               if (err?.name === 'NotAllowedError') {
+                setIsReconnecting(false);
                 setIsBuffering(false);
                 setIsPlaying(false);
                 setErrorMessage('برای شروع پخش، دوباره دکمه پخش را لمس کنید.');
               } else if (idx + 1 < finalUrls.length) {
                 tryCandidate(idx + 1);
               } else {
-                setIsBuffering(false);
-                setIsPlaying(false);
-                setErrorMessage('امکان پخش این استریم در حال حاضر وجود ندارد.');
+                failItem('امکان پخش این استریم در حال حاضر وجود ندارد.');
               }
             });
         };
@@ -494,7 +612,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       beginWithUrls(remoteUrls);
     },
-    [clearStallWatchdog, destroyHls, isMuted, playbackRate, recordRecent, recordRecentPlaylist, revokeActiveBlob, volume]
+    [
+      clearReconnectTimer,
+      clearStallWatchdog,
+      destroyHls,
+      isMuted,
+      markStreamHealthy,
+      playbackRate,
+      recordRecent,
+      recordRecentPlaylist,
+      revokeActiveBlob,
+      volume,
+    ]
   );
 
   const getDueAdKind = useCallback((): 'commercial' | 'voleh' | null => {
@@ -538,6 +667,83 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     setIsPlaying(false);
   }, [clearAdTimers, startPlayback]);
+
+  // Keep stream failure recovery centralized: auto-skip dead international stations or reconnect live channels
+  handleStreamFailureRef.current = (item: PlayableItem, reason: string) => {
+    clearStallWatchdog();
+    clearReconnectTimer();
+
+    if (item.kind === 'ad') {
+      resumePendingAfterAd();
+      return;
+    }
+
+    if (item.uid.startsWith('intl:')) {
+      markStreamDead(item.uid);
+      const q = queueRef.current;
+      const curIdx = currentIndexRef.current;
+      if (q.length > 1 && autoSkipCountRef.current < MAX_INTL_AUTO_SKIPS) {
+        const now = Date.now();
+        let foundIdx = -1;
+        for (let step = 1; step < q.length; step++) {
+          const candidateIdx = (curIdx + step) % q.length;
+          const candidate = q[candidateIdx];
+          if (!candidate || !candidate.uid.startsWith('intl:')) continue;
+          const failedAt = deadMapRef.current.get(candidate.uid);
+          if (failedAt && now - failedAt < DEAD_STREAM_TTL_MS) continue;
+          foundIdx = candidateIdx;
+          break;
+        }
+        if (foundIdx >= 0) {
+          const nextStation = q[foundIdx];
+          autoSkipCountRef.current += 1;
+          setIsReconnecting(true);
+          setIsBuffering(true);
+          setErrorMessage(null);
+          showStreamNotice(
+            `استریم «${item.title}» در دسترس نبود؛ اتصال به ایستگاه بعدی...`,
+            4500
+          );
+          const guardedToken = playTokenRef.current;
+          reconnectTimerRef.current = window.setTimeout(() => {
+            if (playTokenRef.current !== guardedToken) return;
+            setCurrentIndex(foundIdx);
+            startPlayback(nextStation, { keepAutoSkip: true });
+          }, 600);
+          return;
+        }
+      }
+      setIsReconnecting(false);
+      setIsBuffering(false);
+      setIsPlaying(false);
+      setErrorMessage(reason);
+      return;
+    }
+
+    if (item.kind === 'live' && reconnectAttemptRef.current < MAX_LIVE_RECONNECTS) {
+      const attempt = reconnectAttemptRef.current + 1;
+      reconnectAttemptRef.current = attempt;
+      const delayMs = attempt === 1 ? 1500 : 3000;
+      setIsReconnecting(true);
+      setIsBuffering(true);
+      setErrorMessage(null);
+      showStreamNotice(
+        `ارتباط قطع شد؛ تلاش مجدد برای اتصال (${attempt} از ${MAX_LIVE_RECONNECTS})...`,
+        delayMs + 1500
+      );
+      const guardedToken = playTokenRef.current;
+      reconnectTimerRef.current = window.setTimeout(() => {
+        if (playTokenRef.current !== guardedToken) return;
+        startPlayback(item, { isReconnect: true });
+      }, delayMs);
+      return;
+    }
+
+    setIsReconnecting(false);
+    setIsBuffering(false);
+    setIsPlaying(false);
+    setErrorMessage(reason);
+  };
 
   const tryInsertAdBreakThen = useCallback(
     async (
@@ -942,6 +1148,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const clearError = useCallback(() => setErrorMessage(null), []);
 
+  const retryCurrent = useCallback(() => {
+    const item = currentItemRef.current;
+    if (!item) return;
+    clearReconnectTimer();
+    clearStreamNotice();
+    setErrorMessage(null);
+    reconnectAttemptRef.current = 0;
+    autoSkipCountRef.current = 0;
+    startPlayback(item);
+  }, [clearReconnectTimer, clearStreamNotice, startPlayback]);
+
   const openArtistProfile = useCallback((name: string, slug?: string | null) => {
     if (!name && !slug) return;
     setRequestedArtist({ name, slug: slug ?? null });
@@ -1244,9 +1461,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const onPlaying = () => {
       if (isUnlockingRef.current) return;
       clearStallWatchdog();
+      reconnectAttemptRef.current = 0;
+      autoSkipCountRef.current = 0;
+      setIsReconnecting(false);
       setIsPlaying(true);
       setIsBuffering(false);
       setErrorMessage(null);
+      if (currentItemRef.current) {
+        markStreamHealthy(currentItemRef.current.uid);
+      }
     };
 
     const onPause = () => {
@@ -1300,7 +1523,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else if (currentItemRef.current?.kind === 'ad') {
         // Never leave player stuck if an ad creative URL fails
         resumePendingAfterAd();
+      } else if (currentItemRef.current && handleStreamFailureRef.current) {
+        handleStreamFailureRef.current(
+          currentItemRef.current,
+          'امکان پخش این استریم در حال حاضر وجود ندارد.'
+        );
       } else {
+        setIsReconnecting(false);
         setIsBuffering(false);
         setIsPlaying(false);
         setErrorMessage('امکان پخش این استریم در حال حاضر وجود ندارد.');
@@ -1318,7 +1547,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return () => {
       clearStallWatchdog();
-      destroyHls();
+      clearReconnectTimer();
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
       destroyHls();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
@@ -1330,9 +1563,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       audio.removeEventListener('error', onError);
     };
   }, [
+    clearReconnectTimer,
     clearStallWatchdog,
+    destroyHls,
     isMuted,
     markAdPlayed,
+    markStreamHealthy,
     nextTrack,
     resumePendingAfterAd,
     startPlayback,
@@ -1595,7 +1831,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentIndex,
       isPlaying,
       isBuffering,
+      isReconnecting,
       errorMessage,
+      streamNotice,
+      deadStreamIds,
       currentTime,
       duration,
       volume,
@@ -1640,6 +1879,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       clearRecent,
       recordRecentPlaylist,
       clearError,
+      clearStreamNotice,
+      retryCurrent,
       downloadItem,
       cancelDownload,
       removeDownload,
@@ -1658,7 +1899,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentIndex,
       isPlaying,
       isBuffering,
+      isReconnecting,
       errorMessage,
+      streamNotice,
+      deadStreamIds,
       currentTime,
       duration,
       volume,
@@ -1700,6 +1944,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       clearRecent,
       recordRecentPlaylist,
       clearError,
+      clearStreamNotice,
+      retryCurrent,
       downloadItem,
       cancelDownload,
       removeDownload,

@@ -15,12 +15,20 @@ class UserPreferences(private val context: Context) {
     private val KEY_LANGUAGE = stringPreferencesKey("language")
     private val KEY_BANNER_ENDPOINT = stringPreferencesKey("central_banner_endpoint")
     private val KEY_RECENT_PLAYLISTS = stringPreferencesKey("recent_playlist_slugs")
+    private val KEY_PINNED_INTL = stringPreferencesKey("pinned_intl_ids")
 
     val isDarkTheme: Flow<Boolean> = context.dataStore.data.map { it[KEY_DARK_THEME] ?: false }
     val language: Flow<String> = context.dataStore.data.map { it[KEY_LANGUAGE] ?: "fa" }
     val bannerEndpoint: Flow<String> = context.dataStore.data.map { it[KEY_BANNER_ENDPOINT] ?: "" }
     val recentPlaylistSlugs: Flow<List<String>> = context.dataStore.data.map { prefs ->
         prefs[KEY_RECENT_PLAYLISTS]
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+    }
+    val pinnedIntlIds: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_PINNED_INTL]
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
@@ -50,6 +58,24 @@ class UserPreferences(private val context: Context) {
                 ?: emptyList()
             val updated = (listOf(clean) + current).take(20)
             prefs[KEY_RECENT_PLAYLISTS] = updated.joinToString(",")
+        }
+    }
+
+    suspend fun togglePinnedIntl(stationId: String) {
+        val clean = stationId.trim().replace(",", "")
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_PINNED_INTL]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
+            val updated = if (clean in current) {
+                current.filter { it != clean }
+            } else {
+                listOf(clean) + current
+            }
+            prefs[KEY_PINNED_INTL] = updated.joinToString(",")
         }
     }
 }

@@ -101,6 +101,22 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
+      - name: Run unit tests
+        working-directory: android
+        run: |
+          gradle --no-daemon --stacktrace testDebugUnitTest
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radiosali-android-unit-tests
+          path: |
+            android/app/build/reports/tests/testDebugUnitTest
+            android/app/build/test-results/testDebugUnitTest
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Build native Debug and signed Release APKs
         working-directory: android
         run: |

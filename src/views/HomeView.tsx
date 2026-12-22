@@ -19,6 +19,7 @@ import {
 import { Artwork } from '../components/Artwork';
 import { BannerSlot } from '../components/BannerSlot';
 import { ChannelBannerCard } from '../components/ChannelBanner';
+import { InternationalRadioCarousel } from '../components/InternationalRadioCarousel';
 import {
   MEDIA_GRID_CLASS,
   MEDIA_RAIL_ITEM_CLASS,
@@ -184,6 +185,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const playlistsRailRef = useRef<HTMLDivElement | null>(null);
   const liveRailRef = useRef<HTMLDivElement | null>(null);
   const artistsRailRef = useRef<HTMLDivElement | null>(null);
+  const newMusicRailRef = useRef<HTMLDivElement | null>(null);
   const isFa = language === 'fa';
 
   // Combine latest selected tracks (/home/featured + /tracks/recent) for the Hero
@@ -205,6 +207,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
 
   const popularPlayables = useMemo(() => popularTracks.map(trackToPlayable), [popularTracks]);
+  const newMusicPlayables = useMemo<PlayableItem[]>(() => {
+    const seen = new Set<number>();
+    const out: PlayableItem[] = [];
+    for (const t of recentTracks) {
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(trackToPlayable(t));
+      }
+      if (out.length >= 10) break;
+    }
+    return out;
+  }, [recentTracks]);
   const recentPlaylistRank = useMemo(() => {
     const map = new Map<string, number>();
     recentPlaylistSlugs.forEach((slug, idx) => map.set(slug, idx));
@@ -556,6 +570,141 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
               </div>
             )}
+          </div>
+        </section>
+      )}
+
+      {/* New Music Visual Banners Carousel */}
+      {newMusicPlayables.length > 0 && (
+        <section
+          aria-label={isFa ? 'بنر موزیک‌های جدید' : 'New Music Releases'}
+          className="space-y-4"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-5 h-5 text-[#39C9AD] shrink-0" />
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#22242B] dark:text-zinc-100 truncate">
+                {isFa ? 'موزیک‌های جدید' : 'New Releases'}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden md:flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => scrollRail(newMusicRailRef, 'prev')}
+                  aria-label="قبلی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollRail(newMusicRailRef, 'next')}
+                  aria-label="بعدی"
+                  className="min-h-[38px] min-w-[38px] rounded-full rs-card flex items-center justify-center text-[#22242B] dark:text-zinc-200 hover:border-[#39C9AD] transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateExplore('tracks')}
+                className="min-h-[38px] px-2 text-xs font-bold text-[#39C9AD] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>{isFa ? 'مشاهده همه' : 'View All'}</span>
+                <ChevronLeft className={`w-3.5 h-3.5 ${isFa ? '' : 'rotate-180'}`} />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={newMusicRailRef}
+            className="flex gap-3.5 sm:gap-4 overflow-x-auto pb-2 scroll-smooth snap-x snap-mandatory no-scrollbar"
+          >
+            {newMusicPlayables.map((track) => {
+              const isCurrent = currentItem?.uid === track.uid;
+              const isThisPlaying = isCurrent && isPlaying;
+              return (
+                <article
+                  key={`new-banner-${track.uid}`}
+                  className={`group relative w-[276px] sm:w-[324px] h-[148px] sm:h-[164px] shrink-0 snap-start rounded-3xl overflow-hidden shadow-[0_8px_24px_rgba(34,36,43,0.12)] transition-transform duration-200 hover:-translate-y-0.5 ${
+                    isCurrent ? 'ring-2 ring-[#39C9AD] ring-offset-2 ring-offset-transparent' : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isCurrent ? togglePlay() : playItem(track, newMusicPlayables)
+                    }
+                    className="absolute inset-0 w-full h-full cursor-pointer text-right"
+                    aria-label={
+                      isThisPlaying ? `توقف ${track.title}` : `پخش ${track.title}`
+                    }
+                  >
+                    <Artwork
+                      src={track.coverUrl}
+                      alt={track.title}
+                      className="w-full h-full group-hover:scale-105 transition-transform duration-500"
+                      rounded="rounded-none"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#11141B]/95 via-[#11141B]/50 to-[#11141B]/15" />
+                    <div className="absolute inset-0 bg-gradient-to-l from-[#11141B]/70 via-transparent to-transparent" />
+                  </button>
+
+                  <div className="relative z-10 h-full p-4 flex flex-col justify-between pointer-events-none">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#7FE3CF] bg-black/35 backdrop-blur-sm px-2.5 py-1 rounded-full">
+                        <Sparkles className="w-3 h-3" />
+                        <span>{isFa ? 'جدید' : 'NEW'}</span>
+                      </span>
+                      {track.durationSeconds ? (
+                        <span className="font-mono-num text-[11px] font-bold text-white/85 bg-black/30 backdrop-blur-sm px-2 py-0.5 rounded-full">
+                          {formatDuration(track.durationSeconds)}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="flex items-end justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <h3 className="text-sm sm:text-base font-extrabold text-white truncate">
+                          {track.title}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openArtistProfile(track.artist, track.artistSlug);
+                          }}
+                          className="pointer-events-auto text-xs font-semibold text-white/80 hover:text-[#7FE3CF] hover:underline truncate block max-w-full cursor-pointer"
+                        >
+                          {track.artist}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isCurrent ? togglePlay() : playItem(track, newMusicPlayables)
+                        }
+                        aria-label={isThisPlaying ? 'توقف' : 'پخش'}
+                        className={`pointer-events-auto w-11 h-11 rounded-full flex items-center justify-center shrink-0 shadow-lg transition-all active:scale-95 cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#39C9AD] text-white'
+                            : 'bg-white text-[#22242B] group-hover:bg-[#39C9AD] group-hover:text-white'
+                        }`}
+                      >
+                        {isThisPlaying ? (
+                          <Pause className="w-4 h-4 fill-current" />
+                        ) : (
+                          <Play className="w-4 h-4 fill-current ml-[1px]" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </section>
       )}
@@ -929,6 +1078,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
+      {/* International Live Radio Carousel */}
+      <InternationalRadioCarousel
+        language={language}
+        onViewAll={() => onNavigateTab('live')}
+      />
 
       {/* Wide Central Ad Banner Slot */}
       {bannerSlots.home_mid_wide?.enabled && (

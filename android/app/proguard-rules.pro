@@ -1,5 +1,57 @@
+# Preserve generic signatures, annotations, inner/enclosing class metadata, and stack trace info
+# Required by Gson (TypeToken, @SerializedName) and Retrofit (suspend functions, DataWrapper<T>)
+-keepattributes Signature
+-keepattributes InnerClasses
+-keepattributes EnclosingMethod
+-keepattributes Exceptions
 -keepattributes *Annotation*
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations, AnnotationDefault
+-keepattributes SourceFile, LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Preserve @Keep annotated classes and members
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
+
+# Gson: keep TypeToken and its subclasses so generic type arguments are preserved
+-keep class com.google.gson.reflect.TypeToken { *; }
+-keep class * extends com.google.gson.reflect.TypeToken { *; }
+-keep class com.google.gson.stream.** { *; }
+-keep class * extends com.google.gson.TypeAdapter
+-keep class * implements com.google.gson.TypeAdapterFactory
+-keep class * implements com.google.gson.JsonSerializer
+-keep class * implements com.google.gson.JsonDeserializer
+
+# Gson: preserve all fields annotated with @SerializedName
+-keepclassmembers,allowobfuscation class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+
+# Retrofit: preserve generic wrappers, suspend Continuation, and service interface metadata
+-keep,allowobfuscation,allowshrinking interface retrofit2.Call
+-keep,allowobfuscation,allowshrinking class retrofit2.Response
+-keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
+-keep,allowobfuscation,allowshrinking class retrofit2.http.** { *; }
+
+-keepclassmembers,allowshrinking,allowobfuscation interface * {
+    @retrofit2.http.* <methods>;
+}
+
+# Radiosali API models, Retrofit service interface, and remote DTOs
 -keep class com.radiosali.app.domain.model.** { *; }
 -keep class com.radiosali.app.data.remote.** { *; }
+
+# Local JSON catalog model deserialized by Gson from assets/international_radios.json
+-keep class com.radiosali.app.data.local.InternationalRadioStation { *; }
+-keepclassmembers class com.radiosali.app.data.local.InternationalRadioStation {
+    <fields>;
+    <init>(...);
+}
+
+# Ignore benign warnings from transitive dependencies
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn retrofit2.**
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement

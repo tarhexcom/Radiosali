@@ -2,6 +2,8 @@ package com.radiosali.app.data.remote
 
 import com.google.gson.annotations.SerializedName
 import com.radiosali.app.domain.model.*
+import okhttp3.ResponseBody
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
@@ -84,6 +86,13 @@ interface RadiosaliApi {
         @Query("sort") sort: String = "popular",
         @Query("roots_only") rootsOnly: Int? = null
     ): DataWrapper<List<RadioChannel>>
+
+    @GET("channels")
+    suspend fun getChannelsRaw(
+        @Query("mode") mode: String,
+        @Query("sort") sort: String = "popular",
+        @Query("roots_only") rootsOnly: Int? = null
+    ): Response<ResponseBody>
 
     @GET("channels/{slug}")
     suspend fun getChannelDetail(@Path("slug") slug: String): RadioChannel

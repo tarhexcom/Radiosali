@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   ChevronDown,
+  Clock3,
   Globe2,
   Heart,
   Loader2,
   Pause,
+  Pin,
   Play,
   RotateCcw,
   Search,
@@ -27,6 +30,51 @@ import type { InternationalRadioStation } from '../types/radio';
 import { formatPersianCount } from '../utils/lyrics';
 
 const PAGE_SIZE = 40;
+const STORAGE_PINNED_INTL = 'radiosali_pinned_intl_v1';
+
+type SortMode = 'default' | 'popular' | 'quality' | 'name';
+
+interface MoodPreset {
+  id: string;
+  label: string;
+  genres: string[];
+}
+
+const MOOD_PRESETS: MoodPreset[] = [
+  { id: 'focus', label: 'تمرکز و کار', genres: ['ambient', 'classical'] },
+  { id: 'energy', label: 'پرانرژی', genres: ['electronic', 'rock', 'hiphop'] },
+  { id: 'chill', label: 'آرامش و شب', genres: ['ambient', 'jazz'] },
+  { id: 'party', label: 'شاد و مهمانی', genres: ['pop', 'electronic'] },
+  { id: 'nostalgia', label: 'نوستالژی', genres: ['oldies'] },
+  { id: 'traditional', label: 'سنتی و اصیل', genres: ['folk'] },
+];
+
+const SORT_OPTIONS: DropdownOption[] = [
+  { code: 'popular', label: 'محبوب‌ترین' },
+  { code: 'quality', label: 'بالاترین کیفیت' },
+  { code: 'name', label: 'نام (A–Z)' },
+];
+
+function readPinnedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_PINNED_INTL);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildBoundedQueue(list: InternationalRadioStation[], startIndex: number, maxSize = 50) {
+  if (list.length === 0) return [];
+  const count = Math.min(list.length, maxSize);
+  const result = [];
+  for (let i = 0; i < count; i++) {
+    result.push(stationToPlayable(list[(startIndex + i) % list.length]));
+  }
+  return result;
+}
 
 const MONOGRAM_CLASSES = [
   'bg-[#E6F6F3] text-[#1F7A6F] dark:bg-[#39C9AD]/15 dark:text-[#7FE3CF]',
@@ -281,8 +329,17 @@ const MinimalDropdown: React.FC<MinimalDropdownProps> = ({
 };
 
 export const InternationalRadioSection: React.FC = () => {
-  const { currentItem, isPlaying, isBuffering, playItem, togglePlay, toggleLike, likedItems } =
-    usePlayer();
+  const {
+    currentItem,
+    isPlaying,
+    isBuffering,
+    deadStreamIds,
+    recentItems,
+    playItem,
+    togglePlay,
+    toggleLike,
+    likedItems,
+  } = usePlayer();
 
   const [stations, setStations] = useState<InternationalRadioStation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -292,10 +349,13 @@ export const InternationalRadioSection: React.FC = () => {
   const [query, setQuery] = useState('');
   const [country, setCountry] = useState('all');
   const [genre, setGenre] = useState('all');
+  const [mood, setMood] = useState<string>('all');
   const [language, setLanguage] = useState('all');
+  const [sortMode, setSortMode] = useState<SortMode>('default');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [onlyHd, setOnlyHd] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [pinnedIds, setPinnedIds] = useState<string[]>(readPinnedIds);
 
   useEffect(() => {
     let active = true;
@@ -326,6 +386,47 @@ export const InternationalRadioSection: React.FC = () => {
     }
     return s;
   }, [likedItems]);
+
+  const pinnedIdSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+
+  const togglePin = (stationId: string) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(stationId)
+        ? prev.filter((id) => id !== stationId)
+        : [stationId, ...prev];
+      try {
+        localStorage.setItem(STORAGE_PINNED_INTL, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const stationById = useMemo(() => {
+    const map = new Map<string, InternationalRadioStation>();
+    for (const st of stations) {
+      map.set(st.id, st);
+    }
+    return map;
+  }, [stations]);
+
+  const recentIntlStations = useMemo(() => {
+    const result: InternationalRadioStation[] = [];
+    const seen = new Set<string>();
+    for (const item of recentItems) {
+      if (!item.uid.startsWith('intl:')) continue;
+      const rawId = item.uid.slice(5);
+      if (seen.has(rawId)) continue;
+      const st = stationById.get(rawId);
+      if (st) {
+        seen.add(rawId);
+        result.push(st);
+      }
+      if (result.length >= 12) break;
+    }
+    return result;
+  }, [recentItems, stationById]);
 
   const countryOptions = useMemo<DropdownOption[]>(() => {
     const counts = new Map<string, DropdownOption>();
@@ -382,12 +483,16 @@ export const InternationalRadioSection: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return stations.filter((st) => {
+    const activeMood = mood === 'all' ? null : MOOD_PRESETS.find((m) => m.id === mood) || null;
+    const base = stations.filter((st) => {
       if (country !== 'all' && st.c !== country) return false;
       if (genre !== 'all' && st.g !== genre) return false;
+      if (activeMood && !activeMood.genres.includes(st.g)) return false;
       if (language !== 'all' && st.l !== language) return false;
       if (onlyHd && st.b < 192) return false;
-      if (onlyFavorites && !likedIdSet.has(`intl:${st.id}`)) return false;
+      if (onlyFavorites && !likedIdSet.has(`intl:${st.id}`) && !pinnedIdSet.has(st.id)) {
+        return false;
+      }
       if (q) {
         const cLabel = getCountryLabel(st.c, st.cn).toLowerCase();
         const gLabel = getGenreLabel(st.g).toLowerCase();
@@ -397,17 +502,57 @@ export const InternationalRadioSection: React.FC = () => {
       }
       return true;
     });
-  }, [stations, query, country, genre, language, onlyHd, onlyFavorites, likedIdSet]);
+
+    if (pinnedIdSet.size === 0 && sortMode === 'default') return base;
+
+    return [...base].sort((a, b) => {
+      const aPinned = pinnedIdSet.has(a.id);
+      const bPinned = pinnedIdSet.has(b.id);
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      if (aPinned && bPinned) {
+        return pinnedIds.indexOf(a.id) - pinnedIds.indexOf(b.id);
+      }
+      if (sortMode === 'popular') {
+        const vDiff = (b.v || 0) - (a.v || 0);
+        if (vDiff !== 0) return vDiff;
+        return (b.b || 0) - (a.b || 0);
+      }
+      if (sortMode === 'quality') {
+        const bDiff = (b.b || 0) - (a.b || 0);
+        if (bDiff !== 0) return bDiff;
+        return (b.v || 0) - (a.v || 0);
+      }
+      if (sortMode === 'name') {
+        return a.n.localeCompare(b.n);
+      }
+      return 0;
+    });
+  }, [
+    stations,
+    query,
+    country,
+    genre,
+    mood,
+    language,
+    onlyHd,
+    onlyFavorites,
+    likedIdSet,
+    pinnedIdSet,
+    pinnedIds,
+    sortMode,
+  ]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [query, country, genre, language, onlyHd, onlyFavorites]);
+  }, [query, country, genre, mood, language, onlyHd, onlyFavorites, sortMode]);
 
   const hasActiveFilters =
     query.trim() !== '' ||
     country !== 'all' ||
     genre !== 'all' ||
+    mood !== 'all' ||
     language !== 'all' ||
+    sortMode !== 'default' ||
     onlyHd ||
     onlyFavorites;
 
@@ -415,7 +560,9 @@ export const InternationalRadioSection: React.FC = () => {
     setQuery('');
     setCountry('all');
     setGenre('all');
+    setMood('all');
     setLanguage('all');
+    setSortMode('default');
     setOnlyHd(false);
     setOnlyFavorites(false);
   };
@@ -505,6 +652,15 @@ export const InternationalRadioSection: React.FC = () => {
               alignLeftMobile
             />
 
+            <MinimalDropdown
+              label="مرتب‌سازی ایستگاه‌ها"
+              value={sortMode === 'default' ? 'all' : sortMode}
+              allLabel="پیش‌فرض"
+              options={SORT_OPTIONS}
+              onChange={(val) => setSortMode(val === 'all' ? 'default' : (val as SortMode))}
+              alignLeftMobile
+            />
+
             <button
               type="button"
               onClick={() => setOnlyHd((v) => !v)}
@@ -528,18 +684,52 @@ export const InternationalRadioSection: React.FC = () => {
               }`}
             >
               <Heart className={`w-3.5 h-3.5 ${onlyFavorites ? 'fill-current' : ''}`} />
-              <span>محبوب‌ها ({formatPersianCount(likedIdSet.size)})</span>
+              <span>محبوب‌ها ({formatPersianCount(likedIdSet.size + pinnedIds.filter((id) => !likedIdSet.has(`intl:${id}`)).length)})</span>
             </button>
           </div>
+        </div>
+
+        {/* Quick Mood Picks */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          <span className="text-[11px] font-bold text-[#8171D9] dark:text-[#A89BF0] whitespace-nowrap shrink-0 pl-1">
+            حال‌وهوا:
+          </span>
+          {MOOD_PRESETS.map((preset) => {
+            const active = mood === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => {
+                  if (active) {
+                    setMood('all');
+                  } else {
+                    setMood(preset.id);
+                    setGenre('all');
+                  }
+                }}
+                className={`min-h-[36px] px-3.5 py-1 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
+                  active
+                    ? 'bg-[#8171D9] border-[#8171D9] text-white'
+                    : 'bg-[#F0EDFC]/70 dark:bg-[#8171D9]/15 border-[#8171D9]/20 text-[#5B47BE] dark:text-[#C5BBFF] hover:border-[#8171D9]/60'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Genre Interactive Filter Strip */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           <button
             type="button"
-            onClick={() => setGenre('all')}
+            onClick={() => {
+              setGenre('all');
+              setMood('all');
+            }}
             className={`min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              genre === 'all'
+              genre === 'all' && mood === 'all'
                 ? 'bg-[#39C9AD] text-white'
                 : 'rs-card text-[#22242B] dark:text-zinc-300 hover:border-[#39C9AD]/50'
             }`}
@@ -552,7 +742,10 @@ export const InternationalRadioSection: React.FC = () => {
               <button
                 key={g.code}
                 type="button"
-                onClick={() => setGenre(g.code)}
+                onClick={() => {
+                  setGenre(g.code);
+                  setMood('all');
+                }}
                 className={`min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#39C9AD] text-white'
@@ -575,6 +768,72 @@ export const InternationalRadioSection: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Recently Played International Stations Strip */}
+      {!loading && !error && recentIntlStations.length > 0 && (
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-[#22242B] dark:text-zinc-200">
+            <Clock3 className="w-4 h-4 text-[#8171D9]" />
+            <span>اخیراً شنیده‌شده</span>
+          </div>
+          <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1 no-scrollbar snap-x snap-mandatory">
+            {recentIntlStations.map((st, rIdx) => {
+              const uid = `intl:${st.id}`;
+              const isCurrent = currentItem?.uid === uid;
+              const isThisPlaying = isCurrent && isPlaying;
+              const isThisBuffering = isCurrent && isBuffering;
+              return (
+                <button
+                  key={`recent-${st.id}`}
+                  type="button"
+                  dir="ltr"
+                  onClick={() =>
+                    isCurrent
+                      ? togglePlay()
+                      : playItem(stationToPlayable(st), buildBoundedQueue(recentIntlStations, rIdx, 20))
+                  }
+                  className={`shrink-0 snap-start w-[212px] rs-card rounded-2xl p-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                    isCurrent
+                      ? 'border-[#39C9AD] bg-[#E5F8F3]/40 dark:bg-[#39C9AD]/10'
+                      : 'hover:border-[#39C9AD]/45'
+                  }`}
+                >
+                  <StationAvatar station={st} isPlaying={isThisPlaying} />
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`text-xs font-bold truncate ${
+                        isCurrent
+                          ? 'text-[#1F9E85] dark:text-[#54D5BD]'
+                          : 'text-[#22242B] dark:text-zinc-100'
+                      }`}
+                    >
+                      {st.n}
+                    </div>
+                    <div className="text-[10px] text-[#9297A3] truncate">
+                      {getCountryFlag(st.c)} {getGenreLabel(st.g)} · {st.b}k
+                    </div>
+                  </div>
+                  <span
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                      isCurrent
+                        ? 'bg-[#39C9AD] text-white'
+                        : 'bg-[#F7F8FA] dark:bg-zinc-800 text-[#22242B] dark:text-zinc-200'
+                    }`}
+                  >
+                    {isThisBuffering ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : isThisPlaying ? (
+                      <Pause className="w-3.5 h-3.5 fill-current" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current ml-[1px]" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* States */}
       {loading ? (
@@ -623,12 +882,14 @@ export const InternationalRadioSection: React.FC = () => {
       ) : (
         <>
           <div dir="ltr" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {visibleStations.map((station) => {
+            {visibleStations.map((station, idx) => {
               const uid = `intl:${station.id}`;
               const isCurrent = currentItem?.uid === uid;
               const isThisPlaying = isCurrent && isPlaying;
               const isThisBuffering = isCurrent && isBuffering;
               const liked = likedIdSet.has(uid);
+              const pinned = pinnedIdSet.has(station.id);
+              const isDead = deadStreamIds.has(uid);
               const countryLabel = getCountryLabel(station.c, station.cn);
               const genreLabel = getGenreLabel(station.g);
               const langLabel = getLanguageLabel(station.l);
@@ -637,7 +898,7 @@ export const InternationalRadioSection: React.FC = () => {
                 if (isCurrent) {
                   togglePlay();
                 } else {
-                  playItem(stationToPlayable(station));
+                  playItem(stationToPlayable(station), buildBoundedQueue(filtered, idx, 50));
                 }
               };
 
@@ -645,11 +906,13 @@ export const InternationalRadioSection: React.FC = () => {
                 <div
                   key={station.id}
                   dir="ltr"
-                  className={`rs-card rounded-2xl p-2.5 flex items-center gap-2.5 transition-colors ${
+                  className={`rs-card rounded-2xl p-2.5 flex items-center gap-2 transition-colors ${
                     isCurrent
                       ? 'border-[#39C9AD] bg-[#E5F8F3]/40 dark:bg-[#39C9AD]/10'
+                      : pinned
+                      ? 'border-[#8171D9]/45 bg-[#F0EDFC]/25 dark:bg-[#8171D9]/10'
                       : 'hover:border-[#39C9AD]/45'
-                  }`}
+                  } ${isDead && !isCurrent ? 'opacity-70' : ''}`}
                 >
                   <button
                     type="button"
@@ -658,14 +921,26 @@ export const InternationalRadioSection: React.FC = () => {
                   >
                     <StationAvatar station={station} isPlaying={isThisPlaying} />
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div
-                        className={`text-sm font-bold truncate text-left ${
-                          isCurrent
-                            ? 'text-[#1F9E85] dark:text-[#54D5BD]'
-                            : 'text-[#22242B] dark:text-zinc-100'
-                        }`}
-                      >
-                        {station.n}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`text-sm font-bold truncate text-left ${
+                            isCurrent
+                              ? 'text-[#1F9E85] dark:text-[#54D5BD]'
+                              : 'text-[#22242B] dark:text-zinc-100'
+                          }`}
+                        >
+                          {station.n}
+                        </span>
+                        {isDead && !isCurrent && (
+                          <span
+                            title="استریم اخیراً در دسترس نبود؛ برای تلاش مجدد لمس کنید"
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 shrink-0"
+                            dir="rtl"
+                          >
+                            <AlertCircle className="w-3 h-3" />
+                            <span>قطع موقت</span>
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5 text-[11px] text-[#9297A3] dark:text-zinc-400 truncate justify-start text-left">
                         <span className="font-mono-num shrink-0">
@@ -686,9 +961,23 @@ export const InternationalRadioSection: React.FC = () => {
                   <div className="flex items-center shrink-0">
                     <button
                       type="button"
+                      aria-label={pinned ? 'برداشتن سنجاق' : 'سنجاق به بالا'}
+                      title={pinned ? 'برداشتن سنجاق' : 'سنجاق به بالا'}
+                      onClick={() => togglePin(station.id)}
+                      className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                        pinned
+                          ? 'text-[#8171D9] bg-[#F0EDFC] dark:bg-[#8171D9]/20'
+                          : 'text-[#9297A3] hover:text-[#8171D9] hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      <Pin className={`w-3.5 h-3.5 ${pinned ? 'fill-current' : ''}`} />
+                    </button>
+
+                    <button
+                      type="button"
                       aria-label={liked ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
                       onClick={() => toggleLike(stationToPlayable(station))}
-                      className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                      className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                         liked
                           ? 'text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/15'
                           : 'text-[#9297A3] hover:text-rose-500 hover:bg-[#F7F8FA] dark:hover:bg-zinc-800'

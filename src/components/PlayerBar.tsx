@@ -8,6 +8,7 @@ import {
   Moon,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   Repeat1,
   Shuffle,
@@ -27,7 +28,9 @@ export const PlayerBar: React.FC = () => {
     currentItem,
     isPlaying,
     isBuffering,
+    isReconnecting,
     errorMessage,
+    streamNotice,
     currentTime,
     duration,
     volume,
@@ -48,6 +51,8 @@ export const PlayerBar: React.FC = () => {
     setIsNowPlayingOpen,
     openArtistProfile,
     clearError,
+    clearStreamNotice,
+    retryCurrent,
   } = usePlayer();
 
   if (!currentItem) return null;
@@ -59,17 +64,44 @@ export const PlayerBar: React.FC = () => {
 
   return (
     <>
-      {errorMessage && (
-        <div className="fixed bottom-[142px] lg:bottom-[92px] left-4 right-4 lg:right-72 z-40 flex items-center justify-between gap-3 rounded-2xl bg-red-600 px-4 py-2.5 text-xs font-medium text-white shadow-xl">
-          <span>{errorMessage}</span>
+      {streamNotice && !errorMessage && (
+        <div className="fixed bottom-[142px] lg:bottom-[92px] left-4 right-4 lg:right-72 z-40 flex items-center justify-between gap-3 rounded-2xl bg-[#22242B]/95 dark:bg-zinc-900/95 border border-[#39C9AD]/40 px-4 py-2.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
+          <span className="flex items-center gap-2 min-w-0">
+            {isReconnecting && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#39C9AD] shrink-0" />}
+            <span className="truncate">{streamNotice}</span>
+          </span>
           <button
             type="button"
-            onClick={clearError}
-            aria-label="بستن پیام خطا"
-            className="p-1 hover:bg-white/15 rounded-lg cursor-pointer"
+            onClick={clearStreamNotice}
+            aria-label="بستن اعلان"
+            className="p-1 hover:bg-white/15 rounded-lg cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="fixed bottom-[142px] lg:bottom-[92px] left-4 right-4 lg:right-72 z-40 flex items-center justify-between gap-3 rounded-2xl bg-red-600 px-4 py-2.5 text-xs font-medium text-white shadow-xl">
+          <span className="min-w-0 truncate">{errorMessage}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={retryCurrent}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 hover:bg-white/30 text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>تلاش مجدد</span>
+            </button>
+            <button
+              type="button"
+              onClick={clearError}
+              aria-label="بستن پیام خطا"
+              className="p-1 hover:bg-white/15 rounded-lg cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 

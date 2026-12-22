@@ -1,6 +1,7 @@
 package com.radiosali.app.data.remote
 
 import android.content.Context
+import android.util.Log
 import com.google.gson.Gson
 import com.radiosali.app.BuildConfig
 import com.radiosali.app.domain.model.CentralBannerSlot
@@ -40,7 +41,8 @@ object BannerEngine {
                 val parsed = gson.fromJson(body, CentralBannerManifest::class.java)
                 if (parsed?.slots.isNullOrEmpty()) local else local + parsed.slots
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("RadiosaliBanner", "op=load_remote_banners ex=${e.javaClass.name} msg=${e.message.orEmpty()}", e)
             local
         }
     }
@@ -49,7 +51,8 @@ object BannerEngine {
         return try {
             val json = context.assets.open("central-banners.json").bufferedReader().use { it.readText() }
             gson.fromJson(json, CentralBannerManifest::class.java)?.slots.orEmpty()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("RadiosaliBanner", "op=load_local_banners ex=${e.javaClass.name} msg=${e.message.orEmpty()}", e)
             emptyMap()
         }
     }

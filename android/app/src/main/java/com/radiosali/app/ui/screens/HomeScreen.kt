@@ -4,13 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.lazy.rememberLazyListState
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.shape.CircleShape
@@ -43,6 +40,14 @@ import com.radiosali.app.ui.components.RsCard
 import com.radiosali.app.ui.components.TrackRow
 import com.radiosali.app.ui.theme.RadiosaliColors
 import com.radiosali.app.ui.theme.radiosali
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import coil.compose.AsyncImage
+import com.radiosali.app.data.local.InternationalRadioCatalog
+import com.radiosali.app.data.local.InternationalRadioStation
 import com.radiosali.app.ui.viewmodel.CatalogUiState
 
 private enum class ShortcutTone { MINT, PURPLE, AMBER, SKY }
@@ -96,6 +101,9 @@ fun HomeScreen(
     var heroIdx by remember { mutableIntStateOf(0) }
     val activeHero = heroTracks.getOrNull(heroIdx) ?: heroTracks.firstOrNull()
     val popularPlayables = remember(catalog.popularTracks) { catalog.popularTracks.map { it.toPlayable() } }
+    val newMusicPlayables = remember(catalog.recentTracks) {
+        catalog.recentTracks.distinctBy { it.id }.take(10).map { it.toPlayable() }
+    }
     val recentPlaylistRank = remember(recentPlaylistSlugs) {
         recentPlaylistSlugs.withIndex().associate { (idx, slug) -> slug to idx }
     }
@@ -131,6 +139,45 @@ fun HomeScreen(
             if (artistsRailState.isScrollInProgress) continue
             val nextIdx = (artistsRailState.firstVisibleItemIndex + 1) % featuredArtists.size
             artistsRailState.animateScrollToItem(nextIdx)
+        }
+    }
+
+    val context = LocalContext.current
+    var intlFeaturedStations by remember { mutableStateOf<List<InternationalRadioStation>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        val all = InternationalRadioCatalog.loadFromAssets(context)
+        val highQ = all.filter { it.u.isNotBlank() && it.b >= 128 }
+        val pool = if (highQ.size >= 24) highQ else all
+        val ordered = pool.filter { !it.f.isNullOrBlank() } + pool.filter { it.f.isNullOrBlank() }
+        val picked = mutableListOf<InternationalRadioStation>()
+        val used = mutableSetOf<String>()
+        val perCountry = mutableMapOf<String, Int>()
+        for (cap in listOf(1, 2, 3)) {
+            for (st in ordered) {
+                if (picked.size >= 24) break
+                if (!used.add(st.id)) continue
+                val cc = st.c.ifBlank { "XX" }
+                val c = perCountry[cc] ?: 0
+                if (c >= cap) {
+                    used.remove(st.id)
+                    continue
+                }
+                picked.add(st)
+                perCountry[cc] = c + 1
+            }
+            if (picked.size >= 24) break
+        }
+        intlFeaturedStations = picked
+    }
+    val intlRailState = rememberLazyListState()
+    val intlSnapFling = rememberSnapFlingBehavior(lazyListState = intlRailState)
+    LaunchedEffect(intlFeaturedStations.size, intlRailState.isScrollInProgress) {
+        if (intlFeaturedStations.size <= 1 || intlRailState.isScrollInProgress) return@LaunchedEffect
+        while (true) {
+            delay(4600L)
+            if (intlRailState.isScrollInProgress) continue
+            val nextIdx = (intlRailState.firstVisibleItemIndex + 1) % intlFeaturedStations.size
+            intlRailState.animateScrollToItem(nextIdx)
         }
     }
     val palette = MaterialTheme.radiosali
@@ -386,6 +433,173 @@ fun HomeScreen(
                                                 null,
                                                 tint = Color.White,
                                                 modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2b. New Music Wide Visual Banners Carousel
+        if (newMusicPlayables.isNotEmpty()) {
+            item(key = "home-new-music-banners") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = RadiosaliColors.MintPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = "موزیک‌های جدید",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        ActionLink("مشاهده همه") { onNavigateExplore(ExploreSection.TRACKS) }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(newMusicPlayables, key = { "new-banner-${it.uid}" }) { track ->
+                            val isCurrent = playerState.currentItem?.uid == track.uid
+                            val isThisPlaying = isCurrent && playerState.isPlaying
+                            Box(
+                                modifier = Modifier
+                                    .width(292.dp)
+                                    .height(152.dp)
+                                    .shadow(8.dp, RoundedCornerShape(22.dp), ambientColor = palette.cardShadow, spotColor = palette.cardShadow)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .then(
+                                        if (isCurrent) Modifier.border(2.dp, RadiosaliColors.MintPrimary, RoundedCornerShape(22.dp))
+                                        else Modifier
+                                    )
+                                    .clickable {
+                                        if (isCurrent) onTogglePlay() else onPlayItem(track, newMusicPlayables)
+                                    }
+                            ) {
+                                ArtworkImage(
+                                    url = track.coverUrl,
+                                    contentDescription = track.title,
+                                    modifier = Modifier.fillMaxSize(),
+                                    shape = RoundedCornerShape(22.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color(0xFF11141B).copy(alpha = 0.18f),
+                                                    Color(0xFF11141B).copy(alpha = 0.52f),
+                                                    Color(0xFF11141B).copy(alpha = 0.94f)
+                                                )
+                                            )
+                                        )
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.40f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF7FE3CF),
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = "جدید",
+                                                    color = Color(0xFF7FE3CF),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        track.durationSeconds?.let { dur ->
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Black.copy(alpha = 0.35f)
+                                            ) {
+                                                Text(
+                                                    text = LyricsParser.formatDuration(dur),
+                                                    color = Color.White.copy(alpha = 0.9f),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Bottom,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = track.title,
+                                                color = Color.White,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = track.artist,
+                                                color = Color.White.copy(alpha = 0.82f),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable {
+                                                    onOpenArtist(track.artist, track.artistSlug)
+                                                }
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .shadow(6.dp, CircleShape)
+                                                .clip(CircleShape)
+                                                .background(if (isCurrent) RadiosaliColors.MintPrimary else Color.White)
+                                                .clickable {
+                                                    if (isCurrent) onTogglePlay() else onPlayItem(track, newMusicPlayables)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isThisPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (isThisPlaying) "توقف" else "پخش",
+                                                tint = if (isCurrent) Color.White else RadiosaliColors.LightPrimaryText,
+                                                modifier = Modifier.size(22.dp)
                                             )
                                         }
                                     }
@@ -683,6 +897,65 @@ fun HomeScreen(
         }
 
 
+        // 9. International Live Radio Carousel
+        if (intlFeaturedStations.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = null,
+                                tint = RadiosaliColors.PurpleAccent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = "رادیوهای زنده بین‌المللی",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        ActionLink("مشاهده همه") { onNavigateTab(AppTab.LIVE) }
+                    }
+                    LazyRow(
+                        state = intlRailState,
+                        flingBehavior = intlSnapFling,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(intlFeaturedStations, key = { "home-intl-${it.id}" }) { station ->
+                            val uid = "intl:${station.id}"
+                            val isCurrent = playerState.currentItem?.uid == uid
+                            HomeIntlRadioCard(
+                                station = station,
+                                isCurrent = isCurrent,
+                                isPlaying = isCurrent && playerState.isPlaying,
+                                isBuffering = isCurrent && playerState.isBuffering,
+                                isLiked = uid in likedIds,
+                                onPlayClick = {
+                                    if (isCurrent) {
+                                        onTogglePlay()
+                                    } else {
+                                        val queue = intlFeaturedStations.map { InternationalRadioCatalog.toPlayable(it) }
+                                        onPlayItem(InternationalRadioCatalog.toPlayable(station), queue)
+                                    }
+                                },
+                                onToggleLike = {
+                                    onToggleLike(InternationalRadioCatalog.toPlayable(station))
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 10. Wide Central Banner Slot
         val midWide = catalog.bannerSlots["home_mid_wide"]
         if (midWide?.enabled == true) {
@@ -751,5 +1024,136 @@ private fun ActionLink(label: String, onClick: () -> Unit) {
     ) {
         Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = tint)
         Icon(Icons.Rounded.ChevronLeft, null, tint = tint, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun HomeIntlRadioCard(
+    station: InternationalRadioStation,
+    isCurrent: Boolean,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    isLiked: Boolean,
+    onPlayClick: () -> Unit,
+    onToggleLike: () -> Unit
+) {
+    val palette = MaterialTheme.radiosali
+    val (fg, bg) = remember(station.id) { InternationalRadioCatalog.getMonogramColors(station.id) }
+    val initials = remember(station.n) { InternationalRadioCatalog.getInitials(station.n) }
+    var imageFailed by remember(station.f) { mutableStateOf(false) }
+
+    val country = remember(station.c, station.cn) {
+        InternationalRadioCatalog.getCountryLabel(station.c, station.cn)
+    }
+    val genre = remember(station.g) { InternationalRadioCatalog.getGenreLabel(station.g) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isCurrent) {
+            RadiosaliColors.MintPrimary.copy(alpha = 0.10f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isCurrent) RadiosaliColors.MintPrimary else palette.cardBorder
+        ),
+        modifier = Modifier.width(278.dp)
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onPlayClick)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(bg)
+                        .border(1.dp, palette.cardBorder, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!station.f.isNullOrBlank() && !imageFailed) {
+                        AsyncImage(
+                            model = station.f,
+                            contentDescription = station.n,
+                            contentScale = ContentScale.Crop,
+                            onError = { imageFailed = true },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = initials,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = fg,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.Start
+                ) {
+                    Text(
+                        text = station.n,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isCurrent) palette.mintText else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${InternationalRadioCatalog.getCountryFlag(station.c)} $country · $genre · ${station.b} kbps",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleLike,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (isLiked) "حذف از علاقه‌مندی‌ها" else "افزودن به علاقه‌مندی‌ها",
+                        tint = if (isLiked) Color(0xFFF43F5E) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (isCurrent) RadiosaliColors.MintPrimary else palette.inputBg)
+                        .clickable(onClick = onPlayClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = if (isCurrent) Color.White else RadiosaliColors.MintPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "توقف" else "پخش",
+                            tint = if (isCurrent) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
