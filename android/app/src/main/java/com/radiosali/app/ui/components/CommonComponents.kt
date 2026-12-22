@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -992,6 +993,7 @@ fun ChannelBannerCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.6f)
+                .clipToBounds()
                 .background(if (useRetroPoster && retroSpec != null) retroSpec.paperColor else Color.Transparent)
                 .then(if (useRetroPoster) Modifier else Modifier.background(bgBrush))
         ) {
@@ -1092,6 +1094,7 @@ fun ChannelBannerCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(CardMetrics.CompactFooterHeight)
+                .background(MaterialTheme.radiosali.cardBg)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween

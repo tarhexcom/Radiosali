@@ -617,7 +617,7 @@ const RetroSvgArtwork: React.FC<{ variant: RetroArtVariant }> = ({ variant }) =>
     <svg
       viewBox="0 0 640 360"
       preserveAspectRatio="xMinYMid slice"
-      className="w-full h-full block select-none pointer-events-none"
+      className="w-full h-full block overflow-hidden select-none pointer-events-none"
       aria-hidden="true"
     >
       {backdrop}

@@ -584,6 +584,7 @@ const RadioAppShell: React.FC = () => {
               {currentDetail ? (
                 <DetailPanel
                   detail={currentDetail}
+                  allPlaylists={playlists}
                   onBack={handleBack}
                   onOpenDetail={handleOpenDetail}
                 />

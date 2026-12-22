@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.radiosali.app.data.remote.LiveChannelParser
 import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.data.remote.toPlayable
 import com.radiosali.app.domain.util.LyricsParser
@@ -46,6 +47,7 @@ fun DetailScreen(
     likedIds: Set<String>,
     downloadedIds: Set<String>,
     downloadingIds: Set<String>,
+    allPlaylists: List<RadioChannel> = emptyList(),
     onBack: () -> Unit,
     onPlayItem: (PlayableItem, List<PlayableItem>?) -> Unit,
     onPlaylistPlayed: (String) -> Unit = {},
@@ -77,16 +79,42 @@ fun DetailScreen(
             when (route) {
                 is DetailRoute.Playlist -> {
                     title = route.title
-                    val detailDef = async { runCatching { api.getChannelDetail(route.slug) }.getOrNull() }
-                    val tracksDef = async { runCatching { api.getChannelTracks(route.slug).data.tracks }.getOrDefault(emptyList()) }
+                    coverUrl = route.channel?.bannerUrl
+                    description = route.channel?.description
+                    childPlaylists = LiveChannelParser.mergeChildPlaylists(
+                        parentId = route.channel?.id,
+                        parentSlug = route.slug,
+                        apiChildren = route.channel?.children.orEmpty(),
+                        allPlaylists = allPlaylists
+                    )
+                    val detailDef = async {
+                        runCatching {
+                            val response = api.getChannelDetailRaw(route.slug)
+                            if (response.isSuccessful) {
+                                val raw = response.body()?.string().orEmpty()
+                                if (raw.isNotBlank()) {
+                                    LiveChannelParser.parseChannelDetailResponse(raw)
+                                } else null
+                            } else null
+                        }.getOrNull()
+                    }
+                    val tracksDef = async {
+                        runCatching { api.getChannelTracks(route.slug).data }.getOrNull()
+                    }
                     val detail = detailDef.await()
-                    val tracks = tracksDef.await()
-                    title = detail?.name ?: route.title
-                    description = detail?.description
-                    coverUrl = detail?.bannerUrl ?: route.channel?.bannerUrl
-                    childPlaylists = detail?.children.orEmpty()
-                    val playlistName = detail?.name ?: route.title
-                    items = tracks.map {
+                    val tracksData = tracksDef.await()
+                    val mergedChannel = detail ?: tracksData?.channel ?: route.channel
+                    title = mergedChannel?.name?.takeIf { it.isNotBlank() } ?: route.title
+                    description = detail?.description ?: tracksData?.channel?.description ?: route.channel?.description
+                    coverUrl = detail?.bannerUrl ?: tracksData?.channel?.bannerUrl ?: route.channel?.bannerUrl
+                    childPlaylists = LiveChannelParser.mergeChildPlaylists(
+                        parentId = mergedChannel?.id ?: route.channel?.id,
+                        parentSlug = mergedChannel?.slug?.takeIf { it.isNotBlank() } ?: route.slug,
+                        apiChildren = detail?.children.orEmpty(),
+                        allPlaylists = allPlaylists
+                    )
+                    val playlistName = title
+                    items = tracksData?.tracks.orEmpty().map {
                         it.toPlayable().copy(
                             channelSlug = route.slug,
                             channelName = playlistName
@@ -356,7 +384,7 @@ fun DetailScreen(
             if (childPlaylists.isNotEmpty()) {
                 item {
                     Text(
-                        "پلی‌لیست‌های زیرمجموعه",
+                        "پلی‌لیست‌های زیرمجموعه (${LyricsParser.formatPersianCount(childPlaylists.size)})",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onSurface

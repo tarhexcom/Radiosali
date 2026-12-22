@@ -208,10 +208,13 @@ export async function fetchPlaylistDetail(slug: string): Promise<{
     }>(`/channels/${encoded}/tracks`).catch(() => null),
   ]);
 
-  const detailChannel =
-    detailRes && 'data' in detailRes && detailRes.data
-      ? detailRes.data
-      : (detailRes as RadioChannel | null);
+  const rawData =
+    detailRes && typeof detailRes === 'object' && 'data' in detailRes && detailRes.data
+      ? (detailRes.data as RadioChannel & { channel?: RadioChannel; children?: RadioChannel[] })
+      : (detailRes as (RadioChannel & { channel?: RadioChannel; children?: RadioChannel[] }) | null);
+  const detailChannel = rawData?.channel && typeof rawData.channel === 'object'
+    ? ({ ...rawData, ...rawData.channel } as RadioChannel)
+    : (rawData as RadioChannel | null);
   const tracksChannel = tracksRes?.data?.channel ?? null;
 
   const channel = {
@@ -223,7 +226,11 @@ export async function fetchPlaylistDetail(slug: string): Promise<{
     throw new Error('اطلاعات این پلی‌لیست در دسترس نیست.');
   }
 
-  const children = Array.isArray(detailChannel?.children) ? detailChannel.children : [];
+  const children = Array.isArray(detailChannel?.children)
+    ? detailChannel.children
+    : Array.isArray(rawData?.children)
+    ? rawData.children
+    : [];
   const tracks = Array.isArray(tracksRes?.data?.tracks) ? tracksRes.data.tracks : [];
 
   return {

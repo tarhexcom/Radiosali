@@ -106,6 +106,104 @@ object LiveChannelParser {
         )
     }
 
+    /**
+     * Pure-JVM parser for GET /channels/{slug}.
+     *
+     * Handles both the real backend wrapper {"data": { ..., "children": [...] }} and
+     * unwrapped channel objects, sanitizing all non-null fields and nested children.
+     */
+    fun parseChannelDetailResponse(rawJson: String, gson: Gson = Gson()): RadioChannel {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) {
+            throw JsonParseException("Empty response body for channel detail")
+        }
+
+        val root = try {
+            JsonParser.parseString(trimmed)
+        } catch (e: Exception) {
+            throw JsonSyntaxException("Malformed JSON for channel detail: ${e.message}", e)
+        }
+
+        if (!root.isJsonObject) {
+            throw JsonParseException("Expected JSON object at root for channel detail")
+        }
+
+        val rootObj: JsonObject = root.asJsonObject
+        val payloadObj = if (rootObj.has(EXPECTED_ARRAY_KEY) && rootObj.get(EXPECTED_ARRAY_KEY).isJsonObject) {
+            rootObj.getAsJsonObject(EXPECTED_ARRAY_KEY)
+        } else {
+            rootObj
+        }
+
+        val nestedChannelObj = if (payloadObj.has("channel") && payloadObj.get("channel").isJsonObject) {
+            payloadObj.getAsJsonObject("channel")
+        } else {
+            payloadObj
+        }
+
+        val parsed = gson.fromJson(nestedChannelObj, RadioChannel::class.java)
+            ?: throw JsonParseException("Unable to deserialize channel detail")
+        val sanitized = sanitizeChannel(parsed)
+
+        val childrenFromPayload = if (
+            sanitized.children.isEmpty() &&
+            payloadObj.has("children") &&
+            payloadObj.get("children").isJsonArray
+        ) {
+            val arr = payloadObj.getAsJsonArray("children")
+            val list = ArrayList<RadioChannel>(arr.size())
+            for (i in 0 until arr.size()) {
+                val elem = arr.get(i)
+                if (elem == null || !elem.isJsonObject) continue
+                val child = gson.fromJson(elem, RadioChannel::class.java) ?: continue
+                val clean = sanitizeChannel(child)
+                if (clean.slug.isNotBlank() && clean.name.isNotBlank()) {
+                    list.add(clean)
+                }
+            }
+            list
+        } else {
+            sanitized.children
+        }
+
+        return sanitized.copy(children = childrenFromPayload)
+    }
+
+    /**
+     * Combines sub-playlists returned by /channels/{slug} with any matching entries from
+     * the already-loaded playlists catalog so parent hubs stay populated even on flaky networks.
+     */
+    fun mergeChildPlaylists(
+        parentId: Int?,
+        parentSlug: String?,
+        apiChildren: List<RadioChannel>,
+        allPlaylists: List<RadioChannel>
+    ): List<RadioChannel> {
+        val normSlug = parentSlug?.trim()?.lowercase().orEmpty()
+        val seenKeys = LinkedHashSet<String>()
+        val result = ArrayList<RadioChannel>()
+
+        fun addIfNew(ch: RadioChannel) {
+            if (ch.slug.isBlank() && ch.id == 0) return
+            if (parentId != null && parentId > 0 && ch.id == parentId) return
+            if (normSlug.isNotEmpty() && ch.slug.trim().lowercase() == normSlug) return
+            val key = if (ch.id > 0) "id:${ch.id}" else "slug:${ch.slug.trim().lowercase()}"
+            if (seenKeys.add(key)) {
+                result.add(ch)
+            }
+        }
+
+        apiChildren.forEach(::addIfNew)
+        allPlaylists.forEach { candidate ->
+            val matchesId = parentId != null && parentId > 0 && candidate.parentId == parentId
+            val matchesSlug = normSlug.isNotEmpty() && candidate.parentSlug?.trim()?.lowercase() == normSlug
+            if (matchesId || matchesSlug) {
+                addIfNew(candidate)
+            }
+        }
+        return result
+    }
+
     fun formatDiagnosticLog(
         operation: String,
         screen: String,

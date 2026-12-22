@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -182,6 +183,7 @@ fun RetroBannerBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(spec.paperColor)
     ) {
         if (spec.drawableRes != null) {
@@ -335,7 +337,7 @@ private fun DrawScope.drawStickerPath(
 
 @Composable
 private fun RetroGraphicCanvas(variant: String, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
+    Canvas(modifier = modifier.clipToBounds()) {
         val w = size.width
         val h = size.height
         fun px(x: Float) = x / 640f * w

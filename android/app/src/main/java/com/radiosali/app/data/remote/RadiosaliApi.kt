@@ -95,7 +95,10 @@ interface RadiosaliApi {
     ): Response<ResponseBody>
 
     @GET("channels/{slug}")
-    suspend fun getChannelDetail(@Path("slug") slug: String): RadioChannel
+    suspend fun getChannelDetail(@Path("slug") slug: String): DataWrapper<RadioChannel>
+
+    @GET("channels/{slug}")
+    suspend fun getChannelDetailRaw(@Path("slug") slug: String): Response<ResponseBody>
 
     @GET("channels/{slug}/tracks")
     suspend fun getChannelTracks(@Path("slug") slug: String): DataWrapper<ChannelTracksBody>

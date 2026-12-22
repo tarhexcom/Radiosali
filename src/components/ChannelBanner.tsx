@@ -775,7 +775,7 @@ export const ChannelBannerCard: React.FC<ChannelBannerCardProps> = ({
       </div>
 
       {/* Fixed-height card footer metadata so every playlist card shares the exact same height */}
-      <div className="h-[44px] px-3 flex items-center justify-between gap-2 text-xs text-[#9297A3] dark:text-zinc-400 shrink-0">
+      <div className="relative z-10 h-[44px] px-3 bg-white dark:bg-[#13161D] flex items-center justify-between gap-2 text-xs text-[#9297A3] dark:text-zinc-400 shrink-0">
         <span className="truncate">
           {subCount > 0
             ? `مجموعه ${formatPersianCount(subCount)} پلی‌لیست`

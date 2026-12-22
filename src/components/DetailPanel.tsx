@@ -23,11 +23,17 @@ import { TrackRow } from './TrackRow';
 
 interface DetailPanelProps {
   detail: DetailView;
+  allPlaylists?: RadioChannel[];
   onBack: () => void;
   onOpenDetail: (detail: DetailView) => void;
 }
 
-export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpenDetail }) => {
+export const DetailPanel: React.FC<DetailPanelProps> = ({
+  detail,
+  allPlaylists = [],
+  onBack,
+  onOpenDetail,
+}) => {
   const { playItem, recordRecentPlaylist } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -56,7 +62,42 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
     setLoadingMore(false);
     setError(null);
     setItems([]);
-    setChildPlaylists([]);
+    const mergeChildPlaylists = (
+      parentChannel: RadioChannel | null,
+      apiChildren: RadioChannel[]
+    ): RadioChannel[] => {
+      const parentId = parentChannel?.id ?? (detail.type === 'playlist' ? detail.channel?.id : undefined);
+      const parentSlug = (parentChannel?.slug || (detail.type === 'playlist' ? detail.slug : ''))
+        .trim()
+        .toLowerCase();
+      const seen = new Set<string>();
+      const out: RadioChannel[] = [];
+      const add = (ch: RadioChannel) => {
+        if (!ch || (!ch.slug && !ch.id)) return;
+        if (parentId && ch.id === parentId) return;
+        if (parentSlug && (ch.slug || '').trim().toLowerCase() === parentSlug) return;
+        const key = ch.id ? `id:${ch.id}` : `slug:${(ch.slug || '').trim().toLowerCase()}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(ch);
+      };
+      apiChildren.forEach(add);
+      allPlaylists.forEach((candidate) => {
+        const matchesId = Boolean(parentId && candidate.parent_id === parentId);
+        const matchesSlug = Boolean(
+          parentSlug && (candidate.parent_slug || '').trim().toLowerCase() === parentSlug
+        );
+        if (matchesId || matchesSlug) add(candidate);
+      });
+      return out;
+    };
+
+    if (detail.type === 'playlist') {
+      const seedChildren = mergeChildPlaylists(detail.channel ?? null, detail.channel?.children ?? []);
+      setChildPlaylists(seedChildren);
+    } else {
+      setChildPlaylists([]);
+    }
     setAlbums([]);
     setSimilarArtists([]);
     setArtistTracksPage(1);
@@ -76,7 +117,7 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
           const data = await fetchPlaylistDetail(detail.slug);
           if (!active) return;
           setPlaylistChannel(data.channel);
-          setChildPlaylists(data.children);
+          setChildPlaylists(mergeChildPlaylists(data.channel, data.children));
           setTitle(data.channel.name || detail.title);
           setSubtitle(
             [data.channel.style, `${formatPersianCount(data.tracks.length)} قطعه`]
@@ -183,7 +224,7 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({ detail, onBack, onOpen
     return () => {
       active = false;
     };
-  }, [detail]);
+  }, [detail, allPlaylists]);
 
   const handleLoadMoreArtistTracks = async () => {
     if (detail.type !== 'artist' || loadingMore || !artistTracksHasMore) return;

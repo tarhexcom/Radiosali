@@ -156,6 +156,7 @@ fun RadiosaliApp(
                             likedIds = likedIds,
                             downloadedIds = downloadedIds,
                             downloadingIds = downloadingIds,
+                            allPlaylists = catalog.playlists,
                             onBack = viewModel::navigateBack,
                             onPlayItem = { item, q ->
                                 item.channelSlug?.takeIf { it.isNotBlank() }?.let { viewModel.recordRecentPlaylist(it) }

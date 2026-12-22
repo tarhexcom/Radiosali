@@ -104,4 +104,69 @@ class LiveChannelParserTest {
         assertTrue(msg.contains("httpCode=502"))
         assertTrue(msg.contains("contentType=text/html"))
     }
+
+    @Test
+    fun parseChannelDetailResponse_unwrapsDataObjectAndChildren() {
+        val json = """
+            {
+              "data": {
+                "id": 350,
+                "name": "قدیمی",
+                "slug": "kdymy",
+                "mode": "playlist",
+                "parent_id": null,
+                "parent_slug": null,
+                "has_children": true,
+                "children_count": 2,
+                "children": [
+                  {"id": 361, "name": "دهه ۵۰", "slug": "aparat-pl-o5x0k5", "mode": "playlist", "parent_id": 350, "parent_slug": "kdymy"},
+                  {"id": 362, "name": "دهه ۶۰", "slug": "aparat-pl-y7n43b", "mode": "playlist", "parent_id": 350, "parent_slug": "kdymy"}
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val channel = LiveChannelParser.parseChannelDetailResponse(json)
+        assertEquals(350, channel.id)
+        assertEquals("kdymy", channel.slug)
+        assertEquals(2, channel.children.size)
+        assertEquals("دهه ۵۰", channel.children[0].name)
+        assertEquals("aparat-pl-y7n43b", channel.children[1].slug)
+    }
+
+    @Test
+    fun mergeChildPlaylists_combinesApiAndCatalogWithoutDuplicates() {
+        val json = """
+            {
+              "data": {
+                "id": 350,
+                "name": "قدیمی",
+                "slug": "kdymy",
+                "children": [
+                  {"id": 361, "name": "دهه ۵۰", "slug": "aparat-pl-o5x0k5", "parent_id": 350, "parent_slug": "kdymy"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val detail = LiveChannelParser.parseChannelDetailResponse(json)
+        val extra = LiveChannelParser.parseResponse(
+            """
+            {"data": [
+              {"id": 361, "name": "دهه ۵۰", "slug": "aparat-pl-o5x0k5", "parent_id": 350, "parent_slug": "kdymy"},
+              {"id": 362, "name": "دهه ۶۰", "slug": "aparat-pl-y7n43b", "parent_id": 350, "parent_slug": "kdymy"},
+              {"id": 363, "name": "دهه ۷۰", "slug": "aparat-pl-70s", "parent_id": null, "parent_slug": "kdymy"},
+              {"id": 999, "name": "Other", "slug": "other", "parent_id": 111, "parent_slug": "other-parent"}
+            ]}
+            """.trimIndent()
+        )
+
+        val merged = LiveChannelParser.mergeChildPlaylists(
+            parentId = detail.id,
+            parentSlug = detail.slug,
+            apiChildren = detail.children,
+            allPlaylists = extra
+        )
+        assertEquals(3, merged.size)
+        assertEquals(listOf(361, 362, 363), merged.map { it.id })
+    }
 }
