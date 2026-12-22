@@ -390,6 +390,39 @@ class PlayerController(
         startItemPlayback(item)
     }
 
+    /**
+     * Synchronizes UI state, queue, recent history, and resume snapshot when playback is
+     * initiated externally (for example, directly from Android Auto).
+     */
+    fun syncExternalSelection(item: PlayableItem, newQueue: List<PlayableItem> = listOf(item)) {
+        val cleanQueue = if (newQueue.isNotEmpty()) newQueue else listOf(item)
+        val idx = cleanQueue.indexOfFirst { it.uid == item.uid }.takeIf { it >= 0 } ?: 0
+        cancelAdTimers()
+        reconnectJob?.cancel()
+        reconnectAttempt = 0
+        autoSkipCount = 0
+
+        _state.value = _state.value.copy(
+            currentItem = item,
+            queue = cleanQueue,
+            currentIndex = idx,
+            isBuffering = true,
+            isReconnecting = false,
+            currentTimeSeconds = 0.0,
+            durationSeconds = if (item.kind == PlayableKind.LIVE) 0.0 else (item.durationSeconds ?: 0).toDouble(),
+            errorMessage = null
+        )
+
+        if (item.kind != PlayableKind.AD) {
+            persistSessionSnapshot()
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    dao.insertRecent(RecentEntity(uid = item.uid, payloadJson = gson.toJson(item)))
+                }
+            }
+        }
+    }
+
     fun playShuffled(items: List<PlayableItem>) {
         val clean = items.filter { it.uid.isNotBlank() && it.kind != PlayableKind.AD }
         if (clean.isEmpty()) return

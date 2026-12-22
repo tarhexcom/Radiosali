@@ -52,6 +52,9 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLiked(entity: LikedEntity)
 
+    @Query("SELECT * FROM liked_items WHERE uid = :uid LIMIT 1")
+    suspend fun getLikedByUid(uid: String): LikedEntity?
+
     @Query("DELETE FROM liked_items WHERE uid = :uid")
     suspend fun deleteLiked(uid: String)
 

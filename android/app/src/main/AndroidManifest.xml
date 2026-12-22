@@ -23,6 +23,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Radiosali">
 
+        <!-- Android Auto Media App Declaration -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.TintableAttributionIcon"
+            android:resource="@drawable/ic_notification_radio" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -48,14 +56,16 @@
             </intent-filter>
         </activity>
 
-        <!-- Media3 Background Audio & Live Radio Service -->
+        <!-- Media3 Background Audio, Live Radio & Android Auto MediaLibraryService -->
         <service
             android:name=".playback.RadiosaliMediaService"
             android:exported="true"
             android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
     </application>
