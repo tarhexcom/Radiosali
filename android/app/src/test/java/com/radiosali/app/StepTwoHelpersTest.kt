@@ -12,6 +12,7 @@ class StepTwoHelpersTest {
 
     private fun sampleItem(uid: String, title: String) = PlayableItem(
         uid = uid,
+        id = uid,
         kind = PlayableKind.TRACK,
         title = title,
         artist = "Test Artist",
@@ -25,6 +26,7 @@ class StepTwoHelpersTest {
             UserPlaylistUi(
                 id = "pl-1",
                 name = "سفر",
+                createdAt = 1_700_000_000_000L,
                 items = listOf(sampleItem("t2", "آهنگ دو"))
             )
         )
