@@ -76,12 +76,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const {
     user,
     authReady,
+    authConfig,
     signingIn,
     savingName,
     rememberedEmail,
     authError,
+    authNotice,
+    otpSent,
+    otpEmail,
+    otpCooldownSeconds,
     setRememberedEmail,
     clearAuthError,
+    requestEmailOtp,
+    verifyEmailOtp,
+    resetOtpFlow,
     signInWithGoogle,
     updateDisplayName,
     signOutUser,
@@ -91,6 +99,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [backupMessage, setBackupMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [emailInput, setEmailInput] = useState(rememberedEmail);
+  const [otpInput, setOtpInput] = useState('');
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -99,6 +108,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const normalizedInput = normalizeEmail(emailInput);
   const inputIsValidEmail = isValidEmail(normalizedInput);
   const inputIsGmail = isGmailAddress(normalizedInput);
+
+  const handleRequestOtp = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setAvatarFailed(false);
+    const ok = await requestEmailOtp(normalizedInput);
+    if (ok) {
+      setOtpInput('');
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAvatarFailed(false);
+    const ok = await verifyEmailOtp(otpInput);
+    if (ok) {
+      setOtpInput('');
+    }
+  };
 
   const handleGoogleLogin = async (hint?: string) => {
     setAvatarFailed(false);
@@ -278,8 +305,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               ) : (
                 <p className="text-xs sm:text-sm text-[#9297A3]">
                   {isFa
-                    ? 'ورود و ثبت‌نام خودکار با جیمیل — بدون نیاز به رمز عبور.'
-                    : 'One-tap sign in or sign up with Gmail — no password needed.'}
+                    ? 'ورود سریع با کد ۶ رقمی جیمیل یا حساب گوگل — بدون نیاز به فایربیس و رمز عبور.'
+                    : 'Fast sign in with a 6-digit Gmail code or Google ID — no Firebase or password required.'}
                 </p>
               )}
 
@@ -325,9 +352,100 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <span>{isFa ? 'خروج از حساب' : 'Sign out'}</span>
               </button>
             </div>
+          ) : otpSent ? (
+            <form onSubmit={handleVerifyOtp} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[#9297A3]">
+                  {isFa ? (
+                    <>
+                      کد تأیید ۶ رقمی ارسال‌شده به{' '}
+                      <span dir="ltr" className="font-mono-num font-bold text-[#22242B] dark:text-zinc-100">
+                        {otpEmail}
+                      </span>{' '}
+                      را وارد کنید.
+                    </>
+                  ) : (
+                    <>
+                      Enter the 6-digit code sent to{' '}
+                      <span dir="ltr" className="font-mono-num font-bold text-[#22242B] dark:text-zinc-100">
+                        {otpEmail}
+                      </span>
+                      .
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpInput('');
+                    resetOtpFlow();
+                  }}
+                  className="text-[#8171D9] hover:underline font-bold cursor-pointer"
+                >
+                  {isFa ? 'تغییر آدرس جیمیل' : 'Change email'}
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  autoFocus
+                  value={otpInput}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setOtpInput(digits);
+                    if (authError) clearAuthError();
+                  }}
+                  placeholder="123456"
+                  aria-label={isFa ? 'کد تأیید ۶ رقمی' : '6-digit verification code'}
+                  className="flex-1 min-h-[44px] px-5 rounded-full bg-[#F7F8FA] dark:bg-[#161A23] border border-[#EEEEF2] dark:border-zinc-800 text-center font-mono-num tracking-[0.4em] text-base font-extrabold text-[#22242B] dark:text-zinc-100 placeholder:text-[#9297A3] focus:outline-none focus:border-[#39C9AD] transition-colors"
+                />
+
+                <button
+                  type="submit"
+                  disabled={signingIn || otpInput.length !== 6}
+                  className="min-h-[44px] px-6 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+                >
+                  {signingIn ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  <span>{isFa ? 'تأیید و ورود' : 'Verify & Sign in'}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  disabled={signingIn || otpCooldownSeconds > 0}
+                  onClick={() => void requestEmailOtp(otpEmail)}
+                  className="font-bold text-[#28A88F] dark:text-[#54D5BD] disabled:text-[#9297A3] cursor-pointer disabled:cursor-default"
+                >
+                  {otpCooldownSeconds > 0
+                    ? isFa
+                      ? `ارسال مجدد کد (${formatPersianCount(otpCooldownSeconds)} ثانیه)`
+                      : `Resend code (${otpCooldownSeconds}s)`
+                    : isFa
+                    ? 'ارسال مجدد کد تأیید'
+                    : 'Resend verification code'}
+                </button>
+              </div>
+
+              {authNotice && (
+                <p className="text-xs font-bold text-[#28A88F] dark:text-[#54D5BD]">{authNotice}</p>
+              )}
+              {authError && (
+                <p className="text-xs font-bold text-red-500">{authError}</p>
+              )}
+            </form>
           ) : (
             <div className="space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <form onSubmit={handleRequestOtp} className="flex flex-col sm:flex-row sm:items-center gap-2.5">
                 <div className="relative flex-1">
                   <Mail
                     className={`w-4 h-4 text-[#9297A3] absolute top-1/2 -translate-y-1/2 pointer-events-none ${
@@ -341,10 +459,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     value={emailInput}
                     onChange={(e) => {
                       setEmailInput(e.target.value);
-                      if (authError) clearAuthError();
+                      if (authError || authNotice) clearAuthError();
                     }}
                     placeholder="you@gmail.com"
-                    aria-label={isFa ? 'آدرس جیمیل (اختیاری)' : 'Gmail address (optional)'}
+                    aria-label={isFa ? 'آدرس جیمیل' : 'Gmail address'}
                     className={`w-full min-h-[44px] rounded-full bg-[#F7F8FA] dark:bg-[#161A23] border border-[#EEEEF2] dark:border-zinc-800 text-sm text-[#22242B] dark:text-zinc-100 placeholder:text-[#9297A3] focus:outline-none focus:border-[#39C9AD] transition-colors ${
                       isFa ? 'pr-11 pl-4' : 'pl-11 pr-4'
                     }`}
@@ -352,45 +470,60 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
 
                 <button
-                  type="button"
-                  disabled={signingIn}
-                  onClick={() => void handleGoogleLogin()}
-                  className="min-h-[44px] px-6 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] disabled:opacity-65 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer shrink-0"
+                  type="submit"
+                  disabled={signingIn || !inputIsValidEmail}
+                  className="min-h-[44px] px-6 rounded-full bg-[#39C9AD] hover:bg-[#54D5BD] disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
                 >
                   {signingIn ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <span className="w-5 h-5 rounded-full bg-white flex items-center justify-center shrink-0">
-                      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" aria-hidden="true">
-                        <path
-                          fill="#4285F4"
-                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                        />
-                      </svg>
-                    </span>
+                    <Mail className="w-4 h-4" />
                   )}
                   <span>
-                    {inputIsGmail
-                      ? isFa
-                        ? 'ادامه با این جیمیل'
-                        : 'Continue with this Gmail'
-                      : isFa
-                      ? 'ورود / ثبت‌نام با جیمیل'
-                      : 'Sign in / Sign up with Gmail'}
+                    {isFa ? 'دریافت کد تأیید جیمیل' : 'Send Gmail Code'}
                   </span>
                 </button>
+              </form>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void handleGoogleLogin()}
+                  className="min-h-[42px] px-5 rounded-full bg-[#F7F8FA] dark:bg-zinc-800 hover:bg-[#E5F8F3] dark:hover:bg-[#39C9AD]/18 border border-[#EEEEF2] dark:border-zinc-700 disabled:opacity-60 text-[#22242B] dark:text-zinc-100 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <span className="w-5 h-5 rounded-full bg-white flex items-center justify-center shrink-0">
+                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                      />
+                    </svg>
+                  </span>
+                  <span>
+                    {isFa ? 'ورود مستقیم با حساب گوگل' : 'Continue with Google ID'}
+                  </span>
+                </button>
+
+                {!authConfig.otpEnabled && (
+                  <span className="text-[11px] text-[#9297A3]">
+                    {isFa
+                      ? 'ارسال کد ایمیل در سرور به کلید ایمیل یا اتصال موتور رادیوسالی نیاز دارد.'
+                      : 'Email OTP delivery requires server email config or Radiosali engine auth.'}
+                  </span>
+                )}
               </div>
 
               {normalizedInput.length > 0 && (
@@ -408,26 +541,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {isFa
-                          ? 'آدرس جیمیل شناسایی شد — با زدن دکمه مستقیماً همان حساب باز می‌شود.'
-                          : 'Gmail detected — clicking continue will pre-select this account.'}
+                          ? 'آدرس جیمیل شناسایی شد — کد ۶ رقمی مستقیم به صندوق شما ارسال می‌شود.'
+                          : 'Gmail detected — a 6-digit code will be sent to your inbox.'}
                       </span>
                     </>
                   ) : inputIsValidEmail ? (
                     <span>
                       {isFa
-                        ? 'ایمیل معتبر است؛ می‌توانید با حساب گوگل خود وارد شوید.'
-                        : 'Valid email — continue with your Google account.'}
+                        ? 'ایمیل معتبر است؛ می‌توانید با کد تأیید ۶ رقمی وارد شوید.'
+                        : 'Valid email — sign in with a 6-digit verification code.'}
                     </span>
                   ) : (
                     <span>
                       {isFa
-                        ? 'وارد کردن آدرس اختیاری است؛ می‌توانید مستقیم دکمه ورود با جیمیل را بزنید.'
-                        : 'Optional — or tap the Gmail button directly to choose your account.'}
+                        ? 'آدرس کامل جیمیل مانند you@gmail.com را وارد کنید.'
+                        : 'Enter a valid Gmail address such as you@gmail.com.'}
                     </span>
                   )}
                 </p>
               )}
 
+              {authNotice && (
+                <p className="text-xs font-bold text-[#28A88F] dark:text-[#54D5BD]">{authNotice}</p>
+              )}
               {authError && (
                 <p className="text-xs font-bold text-red-500">{authError}</p>
               )}

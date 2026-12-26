@@ -72,9 +72,6 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
     val language: StateFlow<String> = prefs.language
         .stateIn(viewModelScope, SharingStarted.Eagerly, "fa")
 
-    val bannerEndpoint: StateFlow<String> = prefs.bannerEndpoint
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
-
     val recentPlaylistSlugs: StateFlow<List<String>> = prefs.recentPlaylistSlugs
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -339,7 +336,7 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
                     val bookDef = async { safeCatalogCall("get_audiobooks") { api.getAudiobooksPage(1, 16) } }
                     val bannersDef = async {
                         safeCatalogCall("get_banners") {
-                            BannerEngine.loadBannerSlots(app, prefs.bannerEndpoint.first())
+                            BannerEngine.loadBannerSlots(app)
                         }
                     }
 
@@ -500,10 +497,9 @@ class MainViewModel(private val app: RadiosaliApplication) : ViewModel() {
         }
     }
 
-    fun refreshBannerSlots(endpoint: String) {
+    fun refreshBannerSlots() {
         viewModelScope.launch {
-            prefs.setBannerEndpoint(endpoint)
-            val slots = BannerEngine.loadBannerSlots(app, endpoint)
+            val slots = BannerEngine.loadBannerSlots(app)
             _catalog.value = _catalog.value.copy(bannerSlots = slots)
         }
     }

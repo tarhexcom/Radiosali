@@ -14,28 +14,32 @@ import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthException
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.UserProfileChangeRequest
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
+import com.google.gson.Gson
 import com.radiosali.app.BuildConfig
 import com.radiosali.app.data.local.UserPreferences
+import com.radiosali.app.data.remote.AuthErrorResponse
+import com.radiosali.app.data.remote.AuthGoogleBody
+import com.radiosali.app.data.remote.AuthMeResponse
+import com.radiosali.app.data.remote.AuthOtpRequestBody
+import com.radiosali.app.data.remote.AuthOtpRequestResponse
+import com.radiosali.app.data.remote.AuthOtpVerifyBody
+import com.radiosali.app.data.remote.AuthProfileUpdateBody
+import com.radiosali.app.data.remote.AuthSessionResponse
+import com.radiosali.app.data.remote.AuthUserDto
+import com.radiosali.app.data.remote.NetworkModule
 import com.radiosali.app.domain.util.GmailUtils
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 data class UserAccountInfo(
@@ -48,26 +52,35 @@ data class UserAccountInfo(
 )
 
 data class AuthUiState(
-    val configured: Boolean = false,
+    val configured: Boolean = true,
     val authReady: Boolean = false,
     val user: UserAccountInfo? = null,
     val signingIn: Boolean = false,
     val savingName: Boolean = false,
     val rememberedEmail: String = "",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val noticeMessage: String? = null,
+    val otpSent: Boolean = false,
+    val otpEmail: String = "",
+    val otpCooldownSeconds: Int = 0
 )
 
 /**
- * Simple one-tap Google/Gmail sign-in manager for Android using Credential Manager +
- * Firebase Auth + Firestore profile sync on the named database matching the web app.
- * Safe by design: never crashes on startup if google-services.json is missing or if
- * Google Play Services is unavailable on the device.
+ * Non-Firebase Gmail / Google sign-in manager for Android.
+ *
+ * Dual authentication strategy (zero Firebase / zero google-services.json):
+ * 1) Passwordless 6-digit Gmail OTP via Radiosali API (`POST auth/email/request` & `auth/email/verify`)
+ *    — works reliably on Iranian internet without VPN.
+ * 2) Direct Google ID Token via Android Credential Manager verified server-side (`POST auth/google`).
+ *
+ * Security: Session Bearer token is held strictly in memory (never written to disk/backup).
  */
 class RadiosaliAuthManager(
     private val appContext: Context,
     private val preferences: UserPreferences
 ) {
     private val tag = "RadiosaliAuth"
+    private val gson = Gson()
     private val exceptionHandler = CoroutineExceptionHandler { _, err ->
         Log.e(tag, "Auth coroutine error", err)
     }
@@ -77,22 +90,12 @@ class RadiosaliAuthManager(
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
     @Volatile
-    private var firebaseApp: FirebaseApp? = null
-
-    @Volatile
-    private var firebaseAuth: FirebaseAuth? = null
-
-    @Volatile
-    private var firestoreDb: FirebaseFirestore? = null
-
-    @Volatile
-    private var authListener: FirebaseAuth.AuthStateListener? = null
+    private var sessionToken: String? = null
 
     @Volatile
     private var started = false
 
-    @Volatile
-    private var lastSyncedUid: String? = null
+    private var cooldownJob: Job? = null
 
     fun start() {
         if (started) return
@@ -102,73 +105,13 @@ class RadiosaliAuthManager(
             val savedEmail = runCatching {
                 preferences.rememberedEmail.firstOrNull().orEmpty()
             }.getOrDefault("")
-            _state.update { it.copy(rememberedEmail = savedEmail) }
 
-            val app = try {
-                FirebaseApp.getApps(appContext).firstOrNull()
-                    ?: FirebaseApp.initializeApp(appContext)
-            } catch (err: Throwable) {
-                Log.w(tag, "FirebaseApp unavailable (google-services.json missing?)", err)
-                null
-            }
-
-            if (app == null) {
-                _state.update { it.copy(configured = false, authReady = true) }
-                return@launch
-            }
-
-            firebaseApp = app
-            val auth = runCatching { FirebaseAuth.getInstance(app) }.getOrNull()
-            if (auth == null) {
-                _state.update { it.copy(configured = false, authReady = true) }
-                return@launch
-            }
-            firebaseAuth = auth
-            firestoreDb = runCatching {
-                FirebaseFirestore.getInstance(app, BuildConfig.FIREBASE_DATABASE_ID)
-            }.onFailure { err ->
-                Log.w(tag, "Firestore named DB init failed", err)
-            }.getOrNull()
-
-            _state.update { it.copy(configured = true) }
-
-            val listener = FirebaseAuth.AuthStateListener { fa ->
-                handleAuthStateChanged(fa.currentUser)
-            }
-            authListener = listener
-            runCatching { auth.addAuthStateListener(listener) }
-                .onFailure { _state.update { it.copy(authReady = true) } }
-        }
-    }
-
-    private fun handleAuthStateChanged(fbUser: FirebaseUser?) {
-        if (fbUser == null) {
-            lastSyncedUid = null
-            _state.update { it.copy(user = null, authReady = true) }
-            return
-        }
-
-        val info = toAccountInfo(fbUser)
-        _state.update { it.copy(user = info, authReady = true) }
-        if (info.email.isNotEmpty()) {
-            persistRememberedEmail(info.email)
-        }
-
-        // Load saved displayName once per session without redundant Firestore writes
-        if (lastSyncedUid != fbUser.uid && fbUser.isEmailVerified) {
-            lastSyncedUid = fbUser.uid
-            scope.launch {
-                val savedName = fetchSavedDisplayName(fbUser.uid)
-                if (!savedName.isNullOrBlank()) {
-                    _state.update { st ->
-                        val cur = st.user
-                        if (cur != null && cur.uid == fbUser.uid) {
-                            st.copy(user = toAccountInfo(fbUser, savedName))
-                        } else {
-                            st
-                        }
-                    }
-                }
+            _state.update {
+                it.copy(
+                    configured = true,
+                    authReady = true,
+                    rememberedEmail = GmailUtils.normalizeEmail(savedEmail)
+                )
             }
         }
     }
@@ -178,7 +121,156 @@ class RadiosaliAuthManager(
     }
 
     fun clearError() {
-        _state.update { it.copy(errorMessage = null) }
+        _state.update { it.copy(errorMessage = null, noticeMessage = null) }
+    }
+
+    fun resetOtpFlow() {
+        cooldownJob?.cancel()
+        cooldownJob = null
+        _state.update {
+            it.copy(
+                otpSent = false,
+                otpEmail = "",
+                otpCooldownSeconds = 0,
+                errorMessage = null,
+                noticeMessage = null
+            )
+        }
+    }
+
+    fun requestEmailOtp(rawEmail: String) {
+        if (_state.value.signingIn) return
+        val email = GmailUtils.normalizeEmail(rawEmail)
+        if (!GmailUtils.isValidEmail(email)) {
+            _state.update {
+                it.copy(
+                    errorMessage = "لطفاً یک آدرس جیمیل یا ایمیل معتبر وارد کنید.",
+                    noticeMessage = null
+                )
+            }
+            return
+        }
+
+        _state.update { it.copy(signingIn = true, errorMessage = null, noticeMessage = null) }
+        scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    NetworkModule.api.requestEmailOtp(AuthOtpRequestBody(email = email))
+                }
+                if (!response.isSuccessful) {
+                    val errText = parseErrorMessage(
+                        response.errorBody()?.string(),
+                        fallback = if (response.code() == 405 || response.code() == 404) {
+                            "سرویس ارسال کد ایمیل روی سرور رادیوسالی هنوز فعال نشده است."
+                        } else {
+                            "ارسال کد تأیید جیمیل انجام نشد. دوباره تلاش کنید."
+                        }
+                    )
+                    _state.update {
+                        it.copy(signingIn = false, errorMessage = errText, noticeMessage = null)
+                    }
+                    return@launch
+                }
+
+                val body = response.body()?.string().orEmpty()
+                val parsed = runCatching {
+                    gson.fromJson(body, AuthOtpRequestResponse::class.java)
+                }.getOrNull()
+
+                persistRememberedEmail(email)
+                val cooldown = (parsed?.cooldownSeconds ?: 60).coerceIn(15, 300)
+                startCooldownTimer(cooldown)
+                _state.update {
+                    it.copy(
+                        signingIn = false,
+                        otpSent = true,
+                        otpEmail = email,
+                        errorMessage = null,
+                        noticeMessage = "کد تأیید ۶ رقمی به جیمیل شما ارسال شد."
+                    )
+                }
+            } catch (err: Throwable) {
+                Log.w(tag, "requestEmailOtp failed", err)
+                _state.update {
+                    it.copy(
+                        signingIn = false,
+                        errorMessage = "ارتباط با سرور ارسال کد برقرار نشد. اینترنت را بررسی کنید."
+                    )
+                }
+            }
+        }
+    }
+
+    fun verifyEmailOtp(rawCode: String) {
+        if (_state.value.signingIn) return
+        val email = GmailUtils.normalizeEmail(_state.value.otpEmail.ifBlank { _state.value.rememberedEmail })
+        val code = rawCode.trim()
+        if (!GmailUtils.isValidEmail(email)) {
+            _state.update { it.copy(errorMessage = "آدرس ایمیل مشخص نیست. دوباره درخواست کد دهید.") }
+            return
+        }
+        if (!Regex("^\\d{6}$").matches(code)) {
+            _state.update { it.copy(errorMessage = "کد تأیید ۶ رقمی را کامل وارد کنید.") }
+            return
+        }
+
+        _state.update { it.copy(signingIn = true, errorMessage = null, noticeMessage = null) }
+        scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    NetworkModule.api.verifyEmailOtp(AuthOtpVerifyBody(email = email, code = code))
+                }
+                if (!response.isSuccessful) {
+                    val errText = parseErrorMessage(
+                        response.errorBody()?.string(),
+                        fallback = "کد تأیید واردشده معتبر نیست."
+                    )
+                    _state.update { it.copy(signingIn = false, errorMessage = errText) }
+                    return@launch
+                }
+
+                val body = response.body()?.string().orEmpty()
+                val session = runCatching {
+                    gson.fromJson(body, AuthSessionResponse::class.java)
+                }.getOrNull()
+
+                val token = session?.token?.trim().orEmpty()
+                val user = session?.user?.toAccountInfo()
+                if (token.isEmpty() || user == null) {
+                    _state.update {
+                        it.copy(
+                            signingIn = false,
+                            errorMessage = "پاسخ سرور ورود ناقص بود. دوباره تلاش کنید."
+                        )
+                    }
+                    return@launch
+                }
+
+                cooldownJob?.cancel()
+                cooldownJob = null
+                sessionToken = token
+                persistRememberedEmail(user.email)
+                _state.update {
+                    it.copy(
+                        signingIn = false,
+                        user = user,
+                        otpSent = false,
+                        otpEmail = "",
+                        otpCooldownSeconds = 0,
+                        errorMessage = null,
+                        noticeMessage = null
+                    )
+                }
+            } catch (err: Throwable) {
+                Log.w(tag, "verifyEmailOtp failed", err)
+                _state.update {
+                    it.copy(
+                        signingIn = false,
+                        errorMessage = "ارتباط با سرور تأیید کد برقرار نشد."
+                    )
+                }
+            }
+        }
     }
 
     fun signInWithGoogle(activityContext: Context, emailHint: String? = null) {
@@ -188,20 +280,12 @@ class RadiosaliAuthManager(
             persistRememberedEmail(hintClean)
         }
 
-        val auth = firebaseAuth
-        if (auth == null || !_state.value.configured) {
-            _state.update {
-                it.copy(
-                    errorMessage = "برای فعال‌سازی ورود با جیمیل در نسخه اندروید، فایل google-services.json پروژه Firebase را در پوشه android/app قرار دهید و دوباره APK بسازید."
-                )
-            }
-            return
-        }
-
-        val webClientId = BuildConfig.FIREBASE_WEB_CLIENT_ID.trim()
+        val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
         if (webClientId.isEmpty()) {
             _state.update {
-                it.copy(errorMessage = "شناسه ورود گوگل تنظیم نشده است.")
+                it.copy(
+                    errorMessage = "شناسه ورود مستقیم گوگل تنظیم نشده است؛ از ورود با کد ۶ رقمی جیمیل استفاده کنید."
+                )
             }
             return
         }
@@ -214,7 +298,7 @@ class RadiosaliAuthManager(
             return
         }
 
-        _state.update { it.copy(signingIn = true, errorMessage = null) }
+        _state.update { it.copy(signingIn = true, errorMessage = null, noticeMessage = null) }
 
         scope.launch {
             try {
@@ -222,7 +306,7 @@ class RadiosaliAuthManager(
                 val googleIdOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(webClientId)
-                    .setAutoSelectEnabled(true)
+                    .setAutoSelectEnabled(false)
                     .build()
 
                 val request = GetCredentialRequest.Builder()
@@ -248,37 +332,52 @@ class RadiosaliAuthManager(
                 }
 
                 val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
-                val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
-                val authResult = auth.signInWithCredential(firebaseCred).await()
-                val fbUser = authResult.user
-                if (fbUser == null) {
+                val idToken = googleCred.idToken
+
+                val apiResp = withContext(Dispatchers.IO) {
+                    NetworkModule.api.authGoogle(AuthGoogleBody(idToken = idToken))
+                }
+                if (!apiResp.isSuccessful) {
+                    val errText = parseErrorMessage(
+                        apiResp.errorBody()?.string(),
+                        fallback = if (apiResp.code() == 405 || apiResp.code() == 404) {
+                            "سرویس تأیید حساب گوگل روی سرور رادیوسالی هنوز فعال نشده است."
+                        } else {
+                            "تأیید حساب گوگل در سرور انجام نشد."
+                        }
+                    )
+                    _state.update { it.copy(signingIn = false, errorMessage = errText) }
+                    return@launch
+                }
+
+                val body = apiResp.body()?.string().orEmpty()
+                val session = runCatching {
+                    gson.fromJson(body, AuthSessionResponse::class.java)
+                }.getOrNull()
+
+                val token = session?.token?.trim().orEmpty()
+                val user = session?.user?.toAccountInfo()
+                if (token.isEmpty() || user == null) {
                     _state.update {
                         it.copy(
                             signingIn = false,
-                            errorMessage = "ورود با حساب گوگل انجام نشد. لطفاً دوباره تلاش کنید."
+                            errorMessage = "پاسخ سرور ورود گوگل ناقص بود."
                         )
                     }
                     return@launch
                 }
 
-                val email = GmailUtils.normalizeEmail(fbUser.email)
-                if (email.isNotEmpty()) {
-                    persistRememberedEmail(email)
-                }
-
-                var syncedName: String? = null
-                try {
-                    lastSyncedUid = fbUser.uid
-                    syncedName = syncProfileToFirestore(fbUser)
-                } catch (err: Throwable) {
-                    Log.w(tag, "Firestore profile sync skipped after sign-in", err)
-                }
-
+                sessionToken = token
+                persistRememberedEmail(user.email)
                 _state.update {
                     it.copy(
-                        user = toAccountInfo(fbUser, syncedName),
                         signingIn = false,
-                        errorMessage = null
+                        user = user,
+                        otpSent = false,
+                        otpEmail = "",
+                        otpCooldownSeconds = 0,
+                        errorMessage = null,
+                        noticeMessage = null
                     )
                 }
             } catch (_: GetCredentialCancellationException) {
@@ -292,7 +391,7 @@ class RadiosaliAuthManager(
                 _state.update {
                     it.copy(
                         signingIn = false,
-                        errorMessage = "حساب جیمیل فعالی روی گوشی پیدا نشد. یک حساب گوگل در تنظیمات گوشی اضافه کنید."
+                        errorMessage = "حساب جیمیل فعالی روی گوشی پیدا نشد. از روش کد تأیید ۶ رقمی جیمیل استفاده کنید."
                     )
                 }
             } catch (err: GoogleIdTokenParsingException) {
@@ -308,15 +407,7 @@ class RadiosaliAuthManager(
                 _state.update {
                     it.copy(
                         signingIn = false,
-                        errorMessage = "دسترسی به سرویس حساب گوگل روی این گوشی برقرار نشد. اینترنت و Google Play Services را بررسی کنید."
-                    )
-                }
-            } catch (err: FirebaseAuthException) {
-                Log.w(tag, "FirebaseAuth error: ${err.errorCode}", err)
-                _state.update {
-                    it.copy(
-                        signingIn = false,
-                        errorMessage = mapFirebaseAuthError(err.errorCode)
+                        errorMessage = "دسترسی به سرویس گوگل روی این اینترنت یا گوشی برقرار نشد. از روش ارسال کد جیمیل استفاده کنید."
                     )
                 }
             } catch (err: Throwable) {
@@ -324,7 +415,7 @@ class RadiosaliAuthManager(
                 _state.update {
                     it.copy(
                         signingIn = false,
-                        errorMessage = "ورود با حساب گوگل انجام نشد. اتصال اینترنت را بررسی کنید."
+                        errorMessage = "ورود با حساب گوگل انجام نشد. از روش کد ۶ رقمی جیمیل استفاده کنید."
                     )
                 }
             }
@@ -332,33 +423,45 @@ class RadiosaliAuthManager(
     }
 
     fun updateDisplayName(name: String, onComplete: (Boolean) -> Unit = {}) {
-        val fbUser = firebaseAuth?.currentUser
-        if (fbUser == null) {
+        val currentUser = _state.value.user
+        if (currentUser == null) {
             onComplete(false)
             return
         }
-        val clean = GmailUtils.sanitizeDisplayName(name, fbUser.email)
+        val clean = GmailUtils.sanitizeDisplayName(name, currentUser.email)
+        val token = sessionToken
         _state.update { it.copy(savingName = true, errorMessage = null) }
 
         scope.launch {
             val ok = try {
-                runCatching {
-                    val req = UserProfileChangeRequest.Builder()
-                        .setDisplayName(clean)
-                        .build()
-                    fbUser.updateProfile(req).await()
+                if (!token.isNullOrBlank()) {
+                    val resp = withContext(Dispatchers.IO) {
+                        NetworkModule.api.updateAuthProfile(
+                            bearer = "Bearer $token",
+                            body = AuthProfileUpdateBody(displayName = clean)
+                        )
+                    }
+                    if (!resp.isSuccessful) {
+                        val errText = parseErrorMessage(
+                            resp.errorBody()?.string(),
+                            fallback = "ذخیره نام نمایشی انجام نشد."
+                        )
+                        _state.update { it.copy(savingName = false, errorMessage = errText) }
+                        onComplete(false)
+                        return@launch
+                    }
+                    val parsed = runCatching {
+                        gson.fromJson(resp.body()?.string().orEmpty(), AuthMeResponse::class.java)
+                    }.getOrNull()
+                    val updatedUser = parsed?.user?.toAccountInfo() ?: currentUser.copy(displayName = clean)
+                    _state.update { it.copy(user = updatedUser, savingName = false, errorMessage = null) }
+                    true
+                } else {
+                    _state.update {
+                        it.copy(user = currentUser.copy(displayName = clean), savingName = false)
+                    }
+                    true
                 }
-                if (fbUser.isEmailVerified) {
-                    upsertDisplayNameInFirestore(fbUser, clean)
-                }
-                _state.update {
-                    it.copy(
-                        user = toAccountInfo(fbUser, clean),
-                        savingName = false,
-                        errorMessage = null
-                    )
-                }
-                true
             } catch (err: Throwable) {
                 Log.w(tag, "updateDisplayName failed", err)
                 _state.update {
@@ -374,26 +477,53 @@ class RadiosaliAuthManager(
     }
 
     fun signOut() {
-        _state.update { it.copy(errorMessage = null) }
+        val token = sessionToken
+        sessionToken = null
+        cooldownJob?.cancel()
+        cooldownJob = null
+        _state.update {
+            it.copy(
+                user = null,
+                otpSent = false,
+                otpEmail = "",
+                otpCooldownSeconds = 0,
+                errorMessage = null,
+                noticeMessage = null
+            )
+        }
+
         scope.launch {
-            runCatching { firebaseAuth?.signOut() }
+            if (!token.isNullOrBlank()) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        NetworkModule.api.logoutAuth("Bearer $token")
+                    }
+                }
+            }
             runCatching {
                 CredentialManager.create(appContext)
                     .clearCredentialState(ClearCredentialStateRequest())
             }
-            lastSyncedUid = null
-            _state.update { it.copy(user = null) }
         }
     }
 
     fun release() {
-        val auth = firebaseAuth
-        val listener = authListener
-        if (auth != null && listener != null) {
-            runCatching { auth.removeAuthStateListener(listener) }
-        }
-        authListener = null
+        cooldownJob?.cancel()
+        cooldownJob = null
         started = false
+    }
+
+    private fun startCooldownTimer(seconds: Int) {
+        cooldownJob?.cancel()
+        _state.update { it.copy(otpCooldownSeconds = seconds) }
+        cooldownJob = scope.launch {
+            var remaining = seconds
+            while (remaining > 0) {
+                delay(1000L)
+                remaining -= 1
+                _state.update { it.copy(otpCooldownSeconds = remaining) }
+            }
+        }
     }
 
     private fun persistRememberedEmail(email: String) {
@@ -404,112 +534,28 @@ class RadiosaliAuthManager(
         }
     }
 
-    private suspend fun fetchSavedDisplayName(uid: String): String? = withContext(Dispatchers.IO) {
-        val db = firestoreDb ?: return@withContext null
-        if (!GmailUtils.isValidUid(uid)) return@withContext null
-        runCatching {
-            val snap = db.collection("users").document(uid).get().await()
-            if (snap.exists()) {
-                snap.getString("displayName")?.trim()?.takeIf { it.isNotEmpty() }
-            } else null
+    private fun parseErrorMessage(raw: String?, fallback: String): String {
+        if (raw.isNullOrBlank()) return fallback
+        val parsed = runCatching {
+            gson.fromJson(raw, AuthErrorResponse::class.java)
         }.getOrNull()
+        return parsed?.error?.trim()?.takeIf { it.isNotEmpty() }
+            ?: parsed?.message?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallback
     }
 
-    private suspend fun syncProfileToFirestore(fbUser: FirebaseUser): String? = withContext(Dispatchers.IO) {
-        val db = firestoreDb ?: return@withContext null
-        val uid = fbUser.uid
-        val email = fbUser.email?.trim().orEmpty()
-        if (!GmailUtils.isValidUid(uid) || !GmailUtils.isValidEmail(email) || !fbUser.isEmailVerified) {
-            return@withContext null
-        }
-
-        val docRef = db.collection("users").document(uid)
-        val snap = docRef.get().await()
-        val safeName = GmailUtils.sanitizeDisplayName(fbUser.displayName, email)
-        val safePhoto = GmailUtils.sanitizePhotoUrl(fbUser.photoUrl?.toString())
-        val isGmail = GmailUtils.isGmailAddress(email)
-
-        if (!snap.exists()) {
-            val payload = hashMapOf<String, Any>(
-                "uid" to uid,
-                "email" to email,
-                "isGmail" to isGmail,
-                "displayName" to safeName,
-                "photoUrl" to safePhoto,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-                "lastSignInAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
-            return@withContext safeName
-        }
-
-        val existingName = snap.getString("displayName")?.trim().orEmpty()
-        val keptName = if (existingName.isNotEmpty()) {
-            GmailUtils.sanitizeDisplayName(existingName, email)
-        } else {
-            safeName
-        }
-
-        val updatePayload = hashMapOf<String, Any>(
-            "displayName" to keptName,
-            "photoUrl" to safePhoto,
-            "isGmail" to isGmail,
-            "updatedAt" to FieldValue.serverTimestamp(),
-            "lastSignInAt" to FieldValue.serverTimestamp()
-        )
-        docRef.update(updatePayload).await()
-        keptName
-    }
-
-    private suspend fun upsertDisplayNameInFirestore(fbUser: FirebaseUser, cleanName: String) = withContext(Dispatchers.IO) {
-        val db = firestoreDb ?: return@withContext
-        val uid = fbUser.uid
-        val email = fbUser.email?.trim().orEmpty()
-        if (!GmailUtils.isValidUid(uid) || !GmailUtils.isValidEmail(email)) return@withContext
-
-        val docRef = db.collection("users").document(uid)
-        val snap = docRef.get().await()
-        if (snap.exists()) {
-            docRef.update(
-                mapOf(
-                    "displayName" to cleanName,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-        } else {
-            val payload = hashMapOf<String, Any>(
-                "uid" to uid,
-                "email" to email,
-                "isGmail" to GmailUtils.isGmailAddress(email),
-                "displayName" to cleanName,
-                "photoUrl" to GmailUtils.sanitizePhotoUrl(fbUser.photoUrl?.toString()),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-                "lastSignInAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
-        }
-    }
-
-    private fun toAccountInfo(fbUser: FirebaseUser, overrideDisplayName: String? = null): UserAccountInfo {
-        val email = GmailUtils.normalizeEmail(fbUser.email)
+    private fun AuthUserDto.toAccountInfo(): UserAccountInfo? {
+        val normalizedEmail = GmailUtils.normalizeEmail(email)
+        if (!GmailUtils.isValidEmail(normalizedEmail)) return null
+        val safeUid = uid?.trim()?.takeIf { it.isNotEmpty() } ?: normalizedEmail
         return UserAccountInfo(
-            uid = fbUser.uid,
-            email = email,
-            isGmail = GmailUtils.isGmailAddress(email),
-            emailVerified = fbUser.isEmailVerified,
-            displayName = GmailUtils.sanitizeDisplayName(overrideDisplayName ?: fbUser.displayName, email),
-            photoUrl = GmailUtils.sanitizePhotoUrl(fbUser.photoUrl?.toString())
+            uid = safeUid,
+            email = normalizedEmail,
+            isGmail = isGmail ?: GmailUtils.isGmailAddress(normalizedEmail),
+            emailVerified = emailVerified ?: true,
+            displayName = GmailUtils.sanitizeDisplayName(displayName, normalizedEmail),
+            photoUrl = GmailUtils.sanitizePhotoUrl(photoUrl)
         )
-    }
-
-    private fun mapFirebaseAuthError(code: String): String = when (code) {
-        "ERROR_NETWORK_REQUEST_FAILED" -> "خطا در اتصال اینترنت برای ورود با جیمیل. اتصال را بررسی کنید."
-        "ERROR_USER_DISABLED" -> "این حساب کاربری غیرفعال شده است."
-        "ERROR_OPERATION_NOT_ALLOWED" -> "ورود با گوگل در تنظیمات پروژه Firebase فعال نیست."
-        "ERROR_INVALID_CREDENTIAL" -> "اعتبارنامه حساب گوگل نامعتبر است. دوباره تلاش کنید."
-        else -> "ورود با حساب گوگل انجام نشد. لطفاً دوباره تلاش کنید."
     }
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {

@@ -63,9 +63,7 @@
 -keep class com.farsitel.bazaar.** { *; }
 -dontwarn com.farsitel.bazaar.**
 
-# Firebase Auth, Firestore, Credential Manager, and Google ID Sign-In
--keep class com.google.firebase.** { *; }
--dontwarn com.google.firebase.**
+# Direct Credential Manager & Google ID Sign-In (no Firebase)
 -keep class com.google.android.gms.common.** { *; }
 -keep class com.google.android.gms.tasks.** { *; }
 -dontwarn com.google.android.gms.**
@@ -73,6 +71,12 @@
 -dontwarn androidx.credentials.**
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -dontwarn com.google.android.libraries.identity.googleid.**
+
+# Media3 playback service & Android Auto library browser
+-keep class com.radiosali.app.playback.RadiosaliMediaService { *; }
+-keep class com.radiosali.app.playback.AndroidAutoLibrary { *; }
+-keep class androidx.media3.session.** { *; }
+-dontwarn androidx.media3.**
 
 # Ignore benign warnings from transitive dependencies
 -dontwarn okhttp3.**

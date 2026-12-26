@@ -66,7 +66,8 @@ fun FullPlayerSheet(
     onAddPlaylist: () -> Unit = {},
     onPlayQueueItem: (PlayableItem) -> Unit,
     onArtistClick: (String, String?) -> Unit,
-    onAdCtaClick: (String?) -> Unit
+    onAdCtaClick: (String?) -> Unit,
+    onOpenCarMode: (() -> Unit)? = null
 ) {
     val palette = MaterialTheme.radiosali
     var showUtilityPanel by remember { mutableStateOf(false) }
@@ -525,6 +526,26 @@ fun FullPlayerSheet(
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
+                                        }
+                                    }
+                                    if (onOpenCarMode != null) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = palette.mintSoftBg,
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                RadiosaliColors.MintPrimary.copy(alpha = 0.35f)
+                                            ),
+                                            modifier = Modifier.clickable { onOpenCarMode() }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.DirectionsCar, null, tint = palette.mintText, modifier = Modifier.size(15.dp))
+                                                Text("حالت خودرو", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.mintText)
+                                            }
                                         }
                                     }
                                 }

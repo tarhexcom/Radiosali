@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import coil.compose.AsyncImage
 import com.radiosali.app.R
@@ -975,7 +976,6 @@ fun LibraryScreen(
 fun ProfileScreen(
     isDark: Boolean,
     language: String = "fa",
-    bannerEndpoint: String,
     likedCount: Int = 0,
     playlistsCount: Int = 0,
     downloadsCount: Int,
@@ -985,7 +985,6 @@ fun ProfileScreen(
     onToggleLanguage: () -> Unit = {},
     onSetSleepTimer: (Int?) -> Unit = {},
     onSetSleepAtEndOfTrack: (Boolean) -> Unit = {},
-    onSaveBannerEndpoint: (String) -> Unit,
     onClearDownloads: () -> Unit,
     onExportBackupJson: () -> String = { "" },
     onImportBackupJson: suspend (String) -> BackupImportSummary = { BackupImportSummary(0, 0, 0) },
@@ -993,6 +992,9 @@ fun ProfileScreen(
     onPurchaseSubscription: (String) -> Unit = {},
     onRefreshSubscription: () -> Unit = {},
     authState: AuthUiState = AuthUiState(),
+    onRequestEmailOtp: (String) -> Unit = {},
+    onVerifyEmailOtp: (String) -> Unit = {},
+    onResetOtpFlow: () -> Unit = {},
     onSignInWithGoogle: (String?) -> Unit = {},
     onUpdateDisplayName: (String, (Boolean) -> Unit) -> Unit = { _, _ -> },
     onSignOut: () -> Unit = {},
@@ -1002,12 +1004,12 @@ fun ProfileScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isFa = language == "fa"
-    var endpointInput by remember(bannerEndpoint) { mutableStateOf(bannerEndpoint) }
     var backupStatus by remember { mutableStateOf<String?>(null) }
     var backupIsError by remember { mutableStateOf(false) }
     var backupBusy by remember { mutableStateOf(false) }
     var confirmClearOffline by remember { mutableStateOf(false) }
     var emailInput by remember(authState.rememberedEmail) { mutableStateOf(authState.rememberedEmail) }
+    var otpInput by remember(authState.otpSent) { mutableStateOf("") }
     var avatarFailed by remember(authState.user?.photoUrl) { mutableStateOf(false) }
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
@@ -1319,13 +1321,137 @@ fun ProfileScreen(
                                 )
                             }
                         }
+                    } else if (authState.otpSent) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isFa) {
+                                        "کد ۶ رقمی ارسال‌شده به ${authState.otpEmail} را وارد کنید."
+                                    } else {
+                                        "Enter the 6-digit code sent to ${authState.otpEmail}."
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        otpInput = ""
+                                        onResetOtpFlow()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = if (isFa) "تغییر ایمیل" else "Change email",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.purpleText
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = otpInput,
+                                onValueChange = { raw ->
+                                    otpInput = raw.filter { it.isDigit() }.take(6)
+                                    if (authState.errorMessage != null) onClearAuthError()
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = "123456",
+                                        fontSize = 15.sp,
+                                        textAlign = TextAlign.Center,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                textStyle = LocalTextStyle.current.copy(
+                                    textDirection = TextDirection.Ltr,
+                                    textAlign = TextAlign.Center,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp,
+                                    letterSpacing = 6.sp
+                                ),
+                                shape = CircleShape,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = palette.cardBg,
+                                    unfocusedContainerColor = palette.inputBg,
+                                    focusedBorderColor = RadiosaliColors.MintPrimary,
+                                    unfocusedBorderColor = palette.cardBorder,
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    cursorColor = RadiosaliColors.MintPrimary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Button(
+                                onClick = {
+                                    avatarFailed = false
+                                    onVerifyEmailOtp(otpInput)
+                                },
+                                enabled = !authState.signingIn && otpInput.length == 6,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RadiosaliColors.MintPrimary,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                if (authState.signingIn) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                } else {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(
+                                    text = if (isFa) "تأیید کد و ورود" else "Verify & Sign in",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+
+                            TextButton(
+                                onClick = { onRequestEmailOtp(authState.otpEmail) },
+                                enabled = !authState.signingIn && authState.otpCooldownSeconds <= 0,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (authState.otpCooldownSeconds > 0) {
+                                        if (isFa) {
+                                            "ارسال مجدد کد (${LyricsParser.formatPersianCount(authState.otpCooldownSeconds)} ثانیه)"
+                                        } else {
+                                            "Resend code (${authState.otpCooldownSeconds}s)"
+                                        }
+                                    } else {
+                                        if (isFa) "ارسال مجدد کد تأیید" else "Resend verification code"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (authState.otpCooldownSeconds > 0) MaterialTheme.colorScheme.onSurfaceVariant else palette.mintText
+                                )
+                            }
+                        }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = if (isFa) {
-                                    "ورود و ثبت‌نام خودکار با جیمیل گوشی — بدون نیاز به رمز عبور."
+                                    "ورود سریع با کد ۶ رقمی جیمیل یا حساب گوگل — بدون نیاز به فایربیس و رمز عبور."
                                 } else {
-                                    "One-tap sign in or sign up with your Google/Gmail account."
+                                    "Fast sign in with a 6-digit Gmail code or Google ID — no Firebase required."
                                 },
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1333,10 +1459,13 @@ fun ProfileScreen(
 
                             OutlinedTextField(
                                 value = emailInput,
-                                onValueChange = { emailInput = it },
+                                onValueChange = {
+                                    emailInput = it
+                                    if (authState.errorMessage != null) onClearAuthError()
+                                },
                                 placeholder = {
                                     Text(
-                                        text = if (isFa) "جیمیل شما (اختیاری برای یادآوری)" else "Your Gmail (optional)",
+                                        text = "you@gmail.com",
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1385,16 +1514,16 @@ fun ProfileScreen(
                                     if (inputIsGmail) {
                                         Icon(Icons.Rounded.CheckCircle, null, tint = palette.mintText, modifier = Modifier.size(14.dp))
                                         Text(
-                                            text = if (isFa) "جیمیل شناسایی شد — با یک لمس وارد شوید." else "Gmail detected — continue with one tap.",
+                                            text = if (isFa) "جیمیل شناسایی شد — کد ۶ رقمی به صندوق شما ارسال می‌شود." else "Gmail detected — we'll send a 6-digit code.",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = palette.mintText
                                         )
                                     } else if (inputIsValidEmail) {
                                         Text(
-                                            text = if (isFa) "این ایمیل با جیمیل نیست؛ برای ورود ساده یک حساب Google انتخاب کنید." else "Not a Gmail address; pick a Google account below.",
+                                            text = if (isFa) "ایمیل معتبر است؛ می‌توانید با کد تأیید ۶ رقمی وارد شوید." else "Valid email — sign in with a 6-digit code.",
                                             fontSize = 11.sp,
-                                            color = palette.amberText
+                                            color = palette.purpleText
                                         )
                                     }
                                 }
@@ -1403,16 +1532,14 @@ fun ProfileScreen(
                             Button(
                                 onClick = {
                                     avatarFailed = false
-                                    onSignInWithGoogle(normalizedEmailInput.takeIf { it.isNotEmpty() && inputIsValidEmail })
+                                    onRequestEmailOtp(normalizedEmailInput)
                                 },
-                                enabled = !authState.signingIn,
+                                enabled = !authState.signingIn && inputIsValidEmail,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.cardBg,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                    containerColor = RadiosaliColors.MintPrimary,
+                                    contentColor = Color.White
                                 ),
-                                border = BorderStroke(1.dp, palette.cardBorder),
-                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -1421,42 +1548,63 @@ fun ProfileScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = RadiosaliColors.MintPrimary
+                                        color = Color.White
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = if (isFa) "در حال اتصال به گوگل..." else "Connecting to Google...",
+                                        text = if (isFa) "در حال ارسال..." else "Sending...",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 } else {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.ic_google_g),
-                                        contentDescription = "Google",
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = if (isFa) "ورود یا ثبت‌نام سریع با جیمیل" else "Continue with Google / Gmail",
+                                        text = if (isFa) "دریافت کد تأیید جیمیل" else "Send Gmail Code",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
                             }
 
-                            if (!authState.configured && authState.authReady) {
+                            OutlinedButton(
+                                onClick = {
+                                    avatarFailed = false
+                                    onSignInWithGoogle(normalizedEmailInput.takeIf { it.isNotEmpty() && inputIsValidEmail })
+                                },
+                                enabled = !authState.signingIn,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = palette.cardBg,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_google_g),
+                                    contentDescription = "Google",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (isFa) {
-                                        "برای فعال شدن ورود نیتیو در APK، فایل google-services.json پروژه Firebase را داخل android/app قرار دهید و دوباره بیلد بگیرید."
-                                    } else {
-                                        "Place google-services.json in android/app and rebuild the APK to activate native Google sign-in."
-                                    },
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    lineHeight = 16.sp
+                                    text = if (isFa) "ورود مستقیم با حساب گوگل" else "Continue with Google ID",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
+                    }
+
+                    authState.noticeMessage?.let { note ->
+                        Text(
+                            text = note,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.mintText
+                        )
                     }
 
                     authState.errorMessage?.let { errMsg ->
@@ -1931,75 +2079,7 @@ fun ProfileScreen(
             }
         }
 
-        // 5. Central Banner Engine URL Card
-        item {
-            RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.amberSoftBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.Campaign,
-                                contentDescription = null,
-                                tint = palette.amberText,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Text(
-                            "آدرس موتور مرکزی بنرهای صفحه نخست",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    OutlinedTextField(
-                        value = endpointInput,
-                        onValueChange = { endpointInput = it },
-                        placeholder = {
-                            Text(
-                                "https://example.com/central-banners.json",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        singleLine = true,
-                        shape = CircleShape,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = palette.cardBg,
-                            unfocusedContainerColor = palette.inputBg,
-                            focusedBorderColor = RadiosaliColors.MintPrimary,
-                            unfocusedBorderColor = palette.cardBorder,
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            cursorColor = RadiosaliColors.MintPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = { onSaveBannerEndpoint(endpointInput) },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RadiosaliColors.MintPrimary,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.fillMaxWidth().height(44.dp)
-                    ) { Text("ذخیره و به‌روزرسانی بنرها", fontWeight = FontWeight.Bold) }
-                }
-            }
-        }
-
-        // 6. Offline Storage Card
+        // 5. Offline Storage Card
         item {
             RsCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(

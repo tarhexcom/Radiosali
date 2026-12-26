@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -29,6 +30,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.radiosali.app.MainActivity
 import com.radiosali.app.R
 import com.radiosali.app.RadiosaliApplication
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,11 +45,13 @@ import kotlinx.coroutines.launch
  * - Uninterrupted playback with screen off / app minimized
  * - Lock screen media player (VISIBILITY_PUBLIC) with artwork and playback controls
  * - Bluetooth AVRCP / car stereo / headset controls and rich metadata
- * - Full Android Auto browsing (Live Radio, Playlists, Podcasts, Library), Voice Search,
- *   Playback Resumption, and Favorite/Like button on the car Now Playing screen.
+ * - Android Auto browsing (Live Radio, Playlists, Podcasts, Library), Voice Search,
+ *   Playback Resumption, Recent/Suggested roots, and Favorite/Like button on Now Playing.
  */
 class RadiosaliMediaService : MediaLibraryService() {
     companion object {
+        private const val TAG = "RadiosaliAuto"
+        const val SESSION_ID = "radiosali_media_session"
         const val PLAYBACK_CHANNEL_ID = "radiosali_playback"
         const val PLAYBACK_NOTIFICATION_ID = 1001
         const val ACTION_TOGGLE_LIKE = "com.radiosali.app.action.TOGGLE_LIKE"
@@ -61,16 +65,20 @@ class RadiosaliMediaService : MediaLibraryService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
-        createPlaybackNotificationChannel()
+        runCatching { createPlaybackNotificationChannel() }
 
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
-            .setChannelId(PLAYBACK_CHANNEL_ID)
-            .setNotificationId(PLAYBACK_NOTIFICATION_ID)
-            .build()
-            .apply {
-                setSmallIcon(R.drawable.ic_notification_radio)
-            }
-        setMediaNotificationProvider(notificationProvider)
+        runCatching {
+            val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId(PLAYBACK_CHANNEL_ID)
+                .setNotificationId(PLAYBACK_NOTIFICATION_ID)
+                .build()
+                .apply {
+                    setSmallIcon(R.drawable.ic_notification_radio)
+                }
+            setMediaNotificationProvider(notificationProvider)
+        }.onFailure { t ->
+            Log.w(TAG, "op=notification_provider_init ex=${t.javaClass.simpleName} msg=${t.message.orEmpty()}")
+        }
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -122,19 +130,19 @@ class RadiosaliMediaService : MediaLibraryService() {
             }
 
             override fun seekToNext() {
-                app.playerController.nextTrack()
+                runCatching { app.playerController.nextTrack() }
             }
 
             override fun seekToNextMediaItem() {
-                app.playerController.nextTrack()
+                runCatching { app.playerController.nextTrack() }
             }
 
             override fun seekToPrevious() {
-                app.playerController.prevTrack()
+                runCatching { app.playerController.prevTrack() }
             }
 
             override fun seekToPreviousMediaItem() {
-                app.playerController.prevTrack()
+                runCatching { app.playerController.prevTrack() }
             }
         }
 
@@ -153,6 +161,7 @@ class RadiosaliMediaService : MediaLibraryService() {
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo
             ): MediaSession.ConnectionResult {
+                Log.i(TAG, "op=on_connect pkg=${controller.packageName}")
                 val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                     .buildUpon()
                     .add(toggleLikeCommand)
@@ -193,9 +202,18 @@ class RadiosaliMediaService : MediaLibraryService() {
                     val cur = app.playerController.state.value.currentItem
                     if (cur != null) {
                         return serviceScope.future {
-                            val likedNow = autoLibrary.toggleLike(cur)
-                            session.setCustomLayout(ImmutableList.of(buildLikeButton(isLiked = likedNow)))
-                            SessionResult(SessionResult.RESULT_SUCCESS)
+                            try {
+                                val likedNow = autoLibrary.toggleLike(cur)
+                                runCatching {
+                                    session.setCustomLayout(ImmutableList.of(buildLikeButton(isLiked = likedNow)))
+                                }
+                                SessionResult(SessionResult.RESULT_SUCCESS)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "op=toggle_like ex=${t.javaClass.simpleName} msg=${t.message.orEmpty()}")
+                                SessionResult(SessionError.ERROR_UNKNOWN)
+                            }
                         }
                     }
                     return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
@@ -208,10 +226,20 @@ class RadiosaliMediaService : MediaLibraryService() {
                 browser: MediaSession.ControllerInfo,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<MediaItem>> {
+                val rootId = when {
+                    params?.isRecent == true -> AndroidAutoLibrary.ID_RECENT_ROOT
+                    params?.isSuggested == true -> AndroidAutoLibrary.ID_SUGGESTED_ROOT
+                    else -> AndroidAutoLibrary.ID_ROOT
+                }
+                Log.i(TAG, "op=get_root pkg=${browser.packageName} root=$rootId recent=${params?.isRecent} suggested=${params?.isSuggested}")
                 val rootParams = LibraryParams.Builder()
+                    .setRecent(params?.isRecent == true)
+                    .setSuggested(params?.isSuggested == true)
                     .setExtras(autoLibrary.getRootExtras())
                     .build()
-                return Futures.immediateFuture(LibraryResult.ofItem(autoLibrary.buildRootItem(), rootParams))
+                return Futures.immediateFuture(
+                    LibraryResult.ofItem(autoLibrary.buildRootItem(rootId), rootParams)
+                )
             }
 
             override fun onGetItem(
@@ -219,11 +247,18 @@ class RadiosaliMediaService : MediaLibraryService() {
                 browser: MediaSession.ControllerInfo,
                 mediaId: String
             ): ListenableFuture<LibraryResult<MediaItem>> = serviceScope.future {
-                val item = autoLibrary.getItem(mediaId)
-                if (item != null) {
-                    LibraryResult.ofItem(item, null)
-                } else {
-                    LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                try {
+                    val item = autoLibrary.getItem(mediaId)
+                    if (item != null) {
+                        LibraryResult.ofItem(item, null)
+                    } else {
+                        LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "op=get_item id=$mediaId ex=${t.javaClass.simpleName} msg=${t.message.orEmpty()}")
+                    LibraryResult.ofError(SessionError.ERROR_UNKNOWN)
                 }
             }
 
@@ -235,13 +270,21 @@ class RadiosaliMediaService : MediaLibraryService() {
                 pageSize: Int,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = serviceScope.future {
-                val allChildren = autoLibrary.getChildren(parentId)
-                val safePage = page.coerceAtLeast(0)
-                val safeSize = if (pageSize <= 0) allChildren.size.coerceAtLeast(1) else pageSize
-                val fromIndex = (safePage * safeSize).coerceAtMost(allChildren.size)
-                val toIndex = (fromIndex + safeSize).coerceAtMost(allChildren.size)
-                val slice = if (fromIndex < toIndex) allChildren.subList(fromIndex, toIndex) else emptyList()
-                LibraryResult.ofItemList(ImmutableList.copyOf(slice), params)
+                try {
+                    val allChildren = autoLibrary.getChildren(parentId)
+                    val safePage = page.coerceAtLeast(0)
+                    val safeSize = if (pageSize <= 0) allChildren.size.coerceAtLeast(1) else pageSize
+                    val fromIndex = (safePage * safeSize).coerceAtMost(allChildren.size)
+                    val toIndex = (fromIndex + safeSize).coerceAtMost(allChildren.size)
+                    val slice = if (fromIndex < toIndex) allChildren.subList(fromIndex, toIndex) else emptyList()
+                    Log.i(TAG, "op=get_children parent=$parentId count=${slice.size}/${allChildren.size}")
+                    LibraryResult.ofItemList(ImmutableList.copyOf(slice), params)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "op=get_children_err parent=$parentId ex=${t.javaClass.simpleName} msg=${t.message.orEmpty()}")
+                    LibraryResult.ofItemList(ImmutableList.of(), params)
+                }
             }
 
             override fun onSearch(
@@ -250,9 +293,18 @@ class RadiosaliMediaService : MediaLibraryService() {
                 query: String,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<Void>> = serviceScope.future {
-                val found = autoLibrary.search(query)
-                session.notifySearchResultChanged(browser, query, found.size, params)
-                LibraryResult.ofVoid()
+                try {
+                    val found = autoLibrary.search(query)
+                    runCatching {
+                        session.notifySearchResultChanged(browser, query, found.size, params)
+                    }
+                    LibraryResult.ofVoid()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "op=search ex=${t.javaClass.simpleName} msg=${t.message.orEmpty()}")
+                    LibraryResult.ofVoid()
+                }
             }
 
             override fun onGetSearchResult(
@@ -263,15 +315,22 @@ class RadiosaliMediaService : MediaLibraryService() {
                 pageSize: Int,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = serviceScope.future {
-                val cached = autoLibrary.getCachedSearchResults(query).ifEmpty {
-                    autoLibrary.search(query)
+                try {
+                    val cached = autoLibrary.getCachedSearchResults(query).ifEmpty {
+                        autoLibrary.search(query)
+                    }
+                    val safePage = page.coerceAtLeast(0)
+                    val safeSize = if (pageSize <= 0) cached.size.coerceAtLeast(1) else pageSize
+                    val fromIndex = (safePage * safeSize).coerceAtMost(cached.size)
+                    val toIndex = (fromIndex + safeSize).coerceAtMost(cached.size)
+                    val slice = if (fromIndex < toIndex) cached.subList(fromIndex, toIndex) else emptyList()
+                    LibraryResult.ofItemList(ImmutableList.copyOf(slice), params)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "op=get_search_result ex=${t.javaClass.simpleName} msg=${t.message.orEmpty()}")
+                    LibraryResult.ofItemList(ImmutableList.of(), params)
                 }
-                val safePage = page.coerceAtLeast(0)
-                val safeSize = if (pageSize <= 0) cached.size.coerceAtLeast(1) else pageSize
-                val fromIndex = (safePage * safeSize).coerceAtMost(cached.size)
-                val toIndex = (fromIndex + safeSize).coerceAtMost(cached.size)
-                val slice = if (fromIndex < toIndex) cached.subList(fromIndex, toIndex) else emptyList()
-                LibraryResult.ofItemList(ImmutableList.copyOf(slice), params)
             }
 
             override fun onAddMediaItems(
@@ -279,16 +338,25 @@ class RadiosaliMediaService : MediaLibraryService() {
                 controller: MediaSession.ControllerInfo,
                 mediaItems: MutableList<MediaItem>
             ): ListenableFuture<MutableList<MediaItem>> = serviceScope.future {
-                val (resolved, queue) = autoLibrary.resolveMediaItems(mediaItems)
-                val firstQueueItem = queue.firstOrNull()
-                if (resolved.isNotEmpty() && firstQueueItem != null) {
-                    val selected = queue.firstOrNull { resolved.first().mediaId.endsWith(it.uid) || resolved.first().mediaId.endsWith(it.id) }
-                        ?: firstQueueItem
-                    app.playerController.syncExternalSelection(selected, queue)
-                    val isLikedNow = autoLibrary.isLiked(selected.uid)
-                    mediaSession.setCustomLayout(ImmutableList.of(buildLikeButton(isLiked = isLikedNow)))
+                try {
+                    val resolved = autoLibrary.resolveMediaItems(mediaItems)
+                    val selected = resolved.selected
+                    if (resolved.mediaItems.isNotEmpty() && selected != null) {
+                        val queue = resolved.queue.ifEmpty { listOf(selected) }
+                        app.playerController.syncExternalSelection(selected, queue)
+                        val isLikedNow = autoLibrary.isLiked(selected.uid)
+                        runCatching {
+                            mediaSession.setCustomLayout(ImmutableList.of(buildLikeButton(isLiked = isLikedNow)))
+                        }
+                    }
+                    Log.i(TAG, "op=add_media_items req=${mediaItems.size} resolved=${resolved.mediaItems.size}")
+                    resolved.mediaItems.toMutableList()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "op=add_media_items_err ex=${t.javaClass.simpleName} msg=${t.message.orEmpty()}")
+                    mutableListOf()
                 }
-                resolved.toMutableList()
             }
 
             override fun onPlaybackResumption(
@@ -296,21 +364,19 @@ class RadiosaliMediaService : MediaLibraryService() {
                 controller: MediaSession.ControllerInfo
             ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future {
                 val last = autoLibrary.getLastResumableMediaItem()
-                if (last != null) {
-                    val (mediaItem, playable) = last
-                    app.playerController.syncExternalSelection(playable, listOf(playable))
-                    MediaSession.MediaItemsWithStartPosition(
-                        ImmutableList.of(mediaItem),
-                        0,
-                        C.TIME_UNSET
-                    )
-                } else {
-                    throw UnsupportedOperationException("No previous session to resume")
-                }
+                    ?: throw UnsupportedOperationException("No previous session to resume")
+                val (mediaItem, playable) = last
+                app.playerController.syncExternalSelection(playable, listOf(playable))
+                MediaSession.MediaItemsWithStartPosition(
+                    ImmutableList.of(mediaItem),
+                    0,
+                    C.TIME_UNSET
+                )
             }
         }
 
         mediaLibrarySession = MediaLibrarySession.Builder(this, forwardingPlayer, libraryCallback)
+            .setId(SESSION_ID)
             .setSessionActivity(pendingIntent)
             .build()
 
@@ -323,7 +389,9 @@ class RadiosaliMediaService : MediaLibraryService() {
                     val session = mediaLibrarySession ?: return@collect
                     if (uid.isNullOrBlank()) return@collect
                     val liked = autoLibrary.isLiked(uid)
-                    session.setCustomLayout(ImmutableList.of(buildLikeButton(isLiked = liked)))
+                    runCatching {
+                        session.setCustomLayout(ImmutableList.of(buildLikeButton(isLiked = liked)))
+                    }
                 }
         }
     }

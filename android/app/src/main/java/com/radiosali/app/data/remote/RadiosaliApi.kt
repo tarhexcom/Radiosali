@@ -8,6 +8,8 @@ import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -99,6 +101,57 @@ data class AdBreakResponse(
 
 data class ArtistFacetsResponse(
     val genres: List<RadioGenre> = emptyList()
+)
+
+data class AuthUserDto(
+    val uid: String? = null,
+    val email: String? = null,
+    val isGmail: Boolean? = null,
+    val emailVerified: Boolean? = null,
+    val displayName: String? = null,
+    val photoUrl: String? = null
+)
+
+data class AuthSessionResponse(
+    val token: String? = null,
+    val user: AuthUserDto? = null,
+    val error: String? = null
+)
+
+data class AuthOtpRequestBody(
+    val email: String
+)
+
+data class AuthOtpRequestResponse(
+    val ok: Boolean = false,
+    val email: String? = null,
+    val isGmail: Boolean = false,
+    val expiresInSeconds: Int = 300,
+    val cooldownSeconds: Int = 60,
+    val error: String? = null
+)
+
+data class AuthOtpVerifyBody(
+    val email: String,
+    val code: String
+)
+
+data class AuthGoogleBody(
+    val idToken: String
+)
+
+data class AuthProfileUpdateBody(
+    val displayName: String
+)
+
+data class AuthMeResponse(
+    val user: AuthUserDto? = null,
+    val error: String? = null
+)
+
+data class AuthErrorResponse(
+    val error: String? = null,
+    val message: String? = null
 )
 
 interface RadiosaliApi {
@@ -215,4 +268,28 @@ interface RadiosaliApi {
 
     @POST("ads/track-click")
     suspend fun reportAdClick(@Body body: Map<String, Any>)
+
+    @GET("banners")
+    suspend fun getBannersRaw(): Response<ResponseBody>
+
+    @POST("auth/google")
+    suspend fun authGoogle(@Body body: AuthGoogleBody): Response<ResponseBody>
+
+    @POST("auth/email/request")
+    suspend fun requestEmailOtp(@Body body: AuthOtpRequestBody): Response<ResponseBody>
+
+    @POST("auth/email/verify")
+    suspend fun verifyEmailOtp(@Body body: AuthOtpVerifyBody): Response<ResponseBody>
+
+    @GET("auth/me")
+    suspend fun getAuthMe(@Header("Authorization") bearer: String): Response<ResponseBody>
+
+    @PATCH("auth/profile")
+    suspend fun updateAuthProfile(
+        @Header("Authorization") bearer: String,
+        @Body body: AuthProfileUpdateBody
+    ): Response<ResponseBody>
+
+    @POST("auth/logout")
+    suspend fun logoutAuth(@Header("Authorization") bearer: String): Response<ResponseBody>
 }

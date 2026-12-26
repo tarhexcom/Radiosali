@@ -5,10 +5,6 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-if (file("google-services.json").exists()) {
-    apply(plugin = "com.google.gms.google-services")
-}
-
 android {
     namespace = "com.radiosali.app"
     compileSdk = 35
@@ -26,7 +22,6 @@ android {
             useSupportLibrary = true
         }
 
-        buildConfigField("String", "CENTRAL_BANNERS_URL", "\"\"")
         buildConfigField("String", "API_BASE_URL", "\"https://radio.salehbazar.com/public/api/v1/\"")
 
         val bazaarRsaKey = providers.gradleProperty("CAFE_BAZAAR_RSA_PUBLIC_KEY")
@@ -39,10 +34,14 @@ android {
         buildConfigField("String", "BAZAAR_SKU_MONTHLY", "\"radiosali_adfree_monthly\"")
         buildConfigField("String", "BAZAAR_SKU_YEARLY", "\"radiosali_adfree_yearly\"")
 
-        // Public Firebase identifiers matching web firebase-applet-config.json
-        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"celtic-paratext-xh5g6\"")
-        buildConfigField("String", "FIREBASE_DATABASE_ID", "\"ai-studio-radiosali-d6904eb5-2795-4b0f-b58d-a90d3e88285f\"")
-        buildConfigField("String", "FIREBASE_WEB_CLIENT_ID", "\"95447747615-iatd5olo0sb2oikjsrtsn267tqoqhjou.apps.googleusercontent.com\"")
+        // Public OAuth Web Client ID for direct Google Credential Manager ID-token sign-in (no Firebase)
+        val googleWebClientId = providers.gradleProperty("GOOGLE_WEB_CLIENT_ID")
+            .orElse(providers.environmentVariable("GOOGLE_WEB_CLIENT_ID"))
+            .getOrElse("95447747615-iatd5olo0sb2oikjsrtsn267tqoqhjou.apps.googleusercontent.com")
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
     signingConfigs {
@@ -144,9 +143,6 @@ dependencies {
 
     implementation(libs.cafebazaar.poolakey)
 
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.auth)
-    implementation(libs.firebase.firestore)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.google.id)

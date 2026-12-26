@@ -1,10 +1,11 @@
-import type { BannerSlotId, CentralBannerSlot } from '../types/radio';
+import type { BannerSlotId, CentralAdPolicy, CentralBannerSlot } from '../types/radio';
 
 export type CentralBannerMap = Partial<Record<BannerSlotId, CentralBannerSlot>>;
 
 interface CentralBannerPayload {
   slots?: CentralBannerMap | CentralBannerSlot[];
   data?: CentralBannerMap | CentralBannerSlot[];
+  source?: string;
 }
 
 declare global {
@@ -15,6 +16,8 @@ declare global {
     };
   }
 }
+
+export const RADIOSALI_ENGINE_API_BASE = 'https://radio.salehbazar.com/public/api/v1';
 
 const DEFAULT_SLOTS: Record<BannerSlotId, CentralBannerSlot> = {
   home_pair_1: {
@@ -60,7 +63,7 @@ const DEFAULT_SLOTS: Record<BannerSlotId, CentralBannerSlot> = {
     enabled: true,
     label: 'جایگاه بنر عریض میانی',
     title: 'معرفی برند و کمپین شما در رادیوسالی',
-    subtitle: 'نمایش بنر اختصاصی در صفحه نخست و صفحات کشف موسیقی از طریق موتور مرکزی تبلیغات',
+    subtitle: 'نمایش بنر اختصاصی در صفحه نخست و صفحات کشف موسیقی از طریق موتور مرکزی رادیوسالی',
     ctaText: 'اطلاعات بیشتر',
     linkUrl: 'https://salehbazar.com',
     imageUrl: null,
@@ -71,7 +74,8 @@ const DEFAULT_SLOTS: Record<BannerSlotId, CentralBannerSlot> = {
 
 function normalizeBannerUrl(url: string | null | undefined): string | null {
   if (!url || !url.trim()) return null;
-  return url.trim().replace(/^http:\/\//i, 'https://');
+  const clean = url.trim().replace(/^http:\/\//i, 'https://');
+  return clean.startsWith('https://') ? clean : null;
 }
 
 function normalizeSlotsPayload(raw: CentralBannerPayload | CentralBannerMap): CentralBannerMap {
@@ -85,7 +89,7 @@ function normalizeSlotsPayload(raw: CentralBannerPayload | CentralBannerMap): Ce
 
   if (Array.isArray(source)) {
     for (const entry of source) {
-      if (entry && entry.slotId) {
+      if (entry && entry.slotId && entry.slotId in DEFAULT_SLOTS) {
         result[entry.slotId] = {
           ...DEFAULT_SLOTS[entry.slotId],
           ...entry,
@@ -115,14 +119,30 @@ function normalizeSlotsPayload(raw: CentralBannerPayload | CentralBannerMap): Ce
   return result;
 }
 
+async function tryFetchBannerJson(url: string): Promise<CentralBannerMap | null> {
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) return null;
+    const json = (await res.json()) as CentralBannerPayload | CentralBannerMap;
+    const parsed = normalizeSlotsPayload(json);
+    return Object.keys(parsed).length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Fetches visual homepage banner slot definitions from the central banner engine.
+ * Fetches visual homepage banner slots directly from the Radiosali Engine.
  * Priority:
- * 1) Runtime central engine injection (`window.RADIOSALI_BANNER_CORE.slots`)
- * 2) Configured central API endpoint (`VITE_CENTRAL_BANNERS_URL` or `window.RADIOSALI_BANNER_CORE.endpoint`)
- * 3) Local central banner manifest (`/central-banners.json`) merged with fallback defaults
+ * 1) Configured override (`window.RADIOSALI_BANNER_CORE.endpoint` or `VITE_CENTRAL_BANNERS_URL`)
+ * 2) Server proxy `/api/banners` (forwards to `https://radio.salehbazar.com/public/api/v1/banners`)
+ * 3) Direct Radiosali engine `https://radio.salehbazar.com/public/api/v1/banners`
+ * 4) Local bundled manifest `/central-banners.json` merged with default slots
  *
- * Completely separated from audio voileh / ad-break streams (`/channels/{slug}/ad-break`).
+ * Audio ad-breaks & policies live alongside it on the same Radiosali engine:
+ * `GET /channels/{slug}/now` -> `ads` policy
+ * `GET /channels/{slug}/ad-break` -> companion ad item
+ * `POST /ads/track-{quartile|complete|click}` -> telemetry
  */
 export async function fetchCentralBannerSlots(): Promise<Record<BannerSlotId, CentralBannerSlot>> {
   const merged: Record<BannerSlotId, CentralBannerSlot> = {
@@ -134,21 +154,25 @@ export async function fetchCentralBannerSlots(): Promise<Record<BannerSlotId, Ce
 
   const envUrl = import.meta.env.VITE_CENTRAL_BANNERS_URL?.trim();
   const runtimeUrl = window.RADIOSALI_BANNER_CORE?.endpoint?.trim();
-  const endpoint = runtimeUrl || envUrl || '/central-banners.json';
 
-  try {
-    const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
-    if (res.ok) {
-      const json = (await res.json()) as CentralBannerPayload | CentralBannerMap;
-      const parsed = normalizeSlotsPayload(json);
+  const candidates = [
+    runtimeUrl,
+    envUrl,
+    '/api/banners',
+    `${RADIOSALI_ENGINE_API_BASE}/banners`,
+    '/central-banners.json',
+  ].filter((u): u is string => Boolean(u));
+
+  for (const url of candidates) {
+    const parsed = await tryFetchBannerJson(url);
+    if (parsed) {
       for (const key of Object.keys(parsed) as BannerSlotId[]) {
         if (parsed[key]) {
           merged[key] = parsed[key]!;
         }
       }
+      break;
     }
-  } catch {
-    // Keep default central slot registry if external banner feed is unreachable
   }
 
   if (window.RADIOSALI_BANNER_CORE?.slots) {
@@ -161,4 +185,34 @@ export async function fetchCentralBannerSlots(): Promise<Record<BannerSlotId, Ce
   }
 
   return merged;
+}
+
+/**
+ * Fetches the active audio/campaign ad policy directly from the Radiosali Engine.
+ */
+export async function fetchRadiosaliAdPolicy(slug = 'pop'): Promise<CentralAdPolicy | null> {
+  const safeSlug = /^[a-z0-9_-]{1,64}$/i.test(slug) ? slug : 'pop';
+  try {
+    const res = await fetch(`/api/ads/policy?slug=${encodeURIComponent(safeSlug)}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { ads?: CentralAdPolicy | null };
+      if (json.ads) return json.ads;
+    }
+  } catch {
+    // fall through to direct engine call
+  }
+
+  try {
+    const res = await fetch(
+      `${RADIOSALI_ENGINE_API_BASE}/channels/${encodeURIComponent(safeSlug)}/now`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ads?: CentralAdPolicy | null };
+    return json.ads ?? null;
+  } catch {
+    return null;
+  }
 }

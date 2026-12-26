@@ -276,7 +276,8 @@ fun TopSearchHeader(
     onPodcastClick: (RadioPodcast) -> Unit,
     onAudiobookClick: (RadioAudiobook) -> Unit,
     onSubmitFullSearch: (String) -> Unit,
-    authUser: UserAccountInfo? = null
+    authUser: UserAccountInfo? = null,
+    onCarModeClick: (() -> Unit)? = null
 ) {
     var dropdownOpen by remember { mutableStateOf(false) }
     var avatarFailed by remember(authUser?.photoUrl) { mutableStateOf(false) }
@@ -322,6 +323,22 @@ fun TopSearchHeader(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onCarModeClick != null) {
+                        IconButton(
+                            onClick = onCarModeClick,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DirectionsCar,
+                                contentDescription = "حالت خودرو",
+                                tint = palette.mintText,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onThemeToggle,
                         modifier = Modifier

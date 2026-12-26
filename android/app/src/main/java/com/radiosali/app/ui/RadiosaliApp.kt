@@ -68,7 +68,6 @@ fun RadiosaliApp(
     val detailStack by viewModel.detailStack.collectAsStateWithLifecycle()
     val isDark by viewModel.isDarkTheme.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
-    val bannerEndpoint by viewModel.bannerEndpoint.collectAsStateWithLifecycle()
 
     val headerQuery by viewModel.headerQuery.collectAsStateWithLifecycle()
     val headerResults by viewModel.headerSearchResults.collectAsStateWithLifecycle()
@@ -99,6 +98,7 @@ fun RadiosaliApp(
     val currentDetail = detailStack.lastOrNull()
     val hasWarmCache = catalog.playlists.isNotEmpty() || catalog.liveChannels.isNotEmpty() || catalog.popularTracks.isNotEmpty()
     var minSplashDone by remember { mutableStateOf(hasWarmCache) }
+    var isCarModeOpen by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!minSplashDone) {
             delay(850L)
@@ -108,8 +108,9 @@ fun RadiosaliApp(
     val showSplash = catalog.loading || !minSplashDone
 
     // Android Back button navigation stack priority:
-    // 1) Close NowPlayingSheet -> 2) Close playlist picker dialog -> 3) Pop detailStack -> 4) Clear search -> 5) Return to Home tab
-    val canHandleBack = playerState.isNowPlayingOpen ||
+    // 1) Close CarMode -> 2) Close NowPlayingSheet -> 3) Close playlist picker dialog -> 4) Pop detailStack -> 5) Clear search -> 6) Return to Home tab
+    val canHandleBack = isCarModeOpen ||
+        playerState.isNowPlayingOpen ||
         pickerItem != null ||
         detailStack.isNotEmpty() ||
         headerQuery.isNotBlank() ||
@@ -117,6 +118,7 @@ fun RadiosaliApp(
 
     BackHandler(enabled = canHandleBack) {
         when {
+            isCarModeOpen -> isCarModeOpen = false
             playerState.isNowPlayingOpen -> playerController.setNowPlayingOpen(false)
             pickerItem != null -> viewModel.setPlaylistPickerItem(null)
             detailStack.isNotEmpty() -> viewModel.navigateBack()
@@ -150,7 +152,8 @@ fun RadiosaliApp(
                 onSubmitFullSearch = { q ->
                     viewModel.navigateExplore(com.radiosali.app.domain.model.ExploreSection.SEARCH, q)
                 },
-                authUser = authState.user
+                authUser = authState.user,
+                onCarModeClick = { isCarModeOpen = true }
             )
 
             // Main Content
@@ -299,7 +302,6 @@ fun RadiosaliApp(
                         ProfileScreen(
                             isDark = isDark,
                             language = language,
-                            bannerEndpoint = bannerEndpoint,
                             likedCount = likedItems.size,
                             playlistsCount = userPlaylists.size,
                             downloadsCount = downloadedIds.size,
@@ -309,7 +311,6 @@ fun RadiosaliApp(
                             onToggleLanguage = viewModel::toggleLanguage,
                             onSetSleepTimer = playerController::setSleepTimer,
                             onSetSleepAtEndOfTrack = playerController::setSleepAtEndOfTrack,
-                            onSaveBannerEndpoint = viewModel::refreshBannerSlots,
                             onClearDownloads = downloadManager::clearAll,
                             onExportBackupJson = viewModel::exportLibraryBackupJson,
                             onImportBackupJson = viewModel::importLibraryBackupJson,
@@ -321,6 +322,15 @@ fun RadiosaliApp(
                                 billingManager.refreshAll(showFeedback = true)
                             },
                             authState = authState,
+                            onRequestEmailOtp = { email ->
+                                authManager.requestEmailOtp(email)
+                            },
+                            onVerifyEmailOtp = { code ->
+                                authManager.verifyEmailOtp(code)
+                            },
+                            onResetOtpFlow = {
+                                authManager.resetOtpFlow()
+                            },
                             onSignInWithGoogle = { hint ->
                                 authManager.signInWithGoogle(activityContext, hint)
                             },
@@ -488,7 +498,30 @@ fun RadiosaliApp(
                 onAddPlaylist = { viewModel.setPlaylistPickerItem(cur) },
                 onPlayQueueItem = { item -> playerController.playItem(item, playerState.queue) },
                 onArtistClick = viewModel::openArtistByNameOrSlug,
-                onAdCtaClick = playerController::reportAdClick
+                onAdCtaClick = playerController::reportAdClick,
+                onOpenCarMode = {
+                    playerController.setNowPlayingOpen(false)
+                    isCarModeOpen = true
+                }
+            )
+        }
+
+        // Full-Screen High-Contrast In-App Car / Driving Mode
+        if (isCarModeOpen) {
+            CarModeScreen(
+                state = playerState,
+                liveChannels = catalog.liveChannels,
+                likedItems = likedItems,
+                recentItems = recentItems,
+                likedIds = likedIds,
+                onDismiss = { isCarModeOpen = false },
+                onTogglePlay = playerController::togglePlay,
+                onNext = playerController::nextTrack,
+                onPrev = playerController::prevTrack,
+                onSkipBy = playerController::skipBy,
+                onToggleLike = viewModel::toggleLike,
+                onPlayLive = playerController::playLiveChannel,
+                onPlayItem = { item, q -> playerController.playItem(item, q) }
             )
         }
 
